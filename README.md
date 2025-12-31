@@ -51,7 +51,7 @@ It is **CRITICAL** to install dependencies in a virtual environment to keep your
 
 1.  Ensure your virtual environment is activated.
 2.  **Run the Application**:
-    - **Option A (Easy)**: Double-click the `run.command` file in the project folder.
+    - **Option A (Easy)**: Double-click the `LMD.command` file in the project folder.
     - **Option B (Terminal)**:
       ```bash
       python main.py
