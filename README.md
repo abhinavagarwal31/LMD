@@ -12,30 +12,32 @@ A completely FREE, local-only application to download high-quality audio and vid
 - **Cancel and retry**: Unfinished links stay in the box, so pressing Start again retries them.
 - **Private**: Runs locally. No accounts or API keys.
 
-## Running
-Download the project (**Code → Download ZIP**), extract it, then:
+## Install
+Paste one line and press Return. It offers to install Python and FFmpeg if they are missing.
 
-- **Windows**: double-click `LMD.bat`. Keep the console window open while you use the app.
-- **Mac**: double-click `LMD.command`.
-- **Linux**: run `./LMD.command` in a terminal.
+**Windows** (in PowerShell):
+```powershell
+irm https://raw.githubusercontent.com/abhinavagarwal31/LMD/main/install.ps1 | iex
+```
 
-LMD needs **Python 3.11+** and **FFmpeg**. If either is missing, the launcher offers to install it with winget (Windows), [Homebrew](https://brew.sh) (Mac) or apt (Debian, Ubuntu). To install them yourself instead:
+**Mac or Linux** (in Terminal):
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/abhinavagarwal31/LMD/main/install.sh)"
+```
 
-| Windows | Mac | Linux (Debian 12+, Ubuntu 24.04+) |
-|---|---|---|
-| `winget install Python.Python.3.13` | `brew install python` | `sudo apt install python3 python3-venv` |
-| `winget install Gyan.FFmpeg` | `brew install ffmpeg` | `sudo apt install ffmpeg libegl1 libxcb-cursor0` |
+Then open LMD like any other app:
+- **Windows**: the LMD icon on the desktop or in the Start menu.
+- **Mac**: press Command-Space and type LMD. This needs [Homebrew](https://brew.sh) if Python or FFmpeg are missing.
+- **Linux**: your applications menu. Automatic installation works on Debian 12+ and Ubuntu 24.04+.
 
-The first run also creates a virtual environment in this folder and installs everything else into it. After that it checks for a newer yt-dlp once a week, because sites change often and old versions stop working.
+To update LMD, paste the same line again. Your settings are kept. Once a week LMD also checks for a newer yt-dlp when it starts, because sites change often and old versions stop working.
 
-### If your system blocks the launcher
-Windows and macOS distrust scripts downloaded from the internet.
+## Run from a copy of the project
+Start it with `LMD.bat` on Windows, or `LMD.command` on Mac and Linux. They set everything up inside the project folder. On a Mac, `make_app.command` creates an `LMD.app` that starts this copy.
 
+If you downloaded the project as a ZIP, your system may block the launcher:
 - **Windows**: before extracting, right-click the ZIP, choose **Properties**, tick **Unblock** and press **OK**.
 - **Mac**: try to open it once, then go to **System Settings → Privacy & Security** and choose **Open Anyway**.
-
-### Spotlight on a Mac
-To start it from Spotlight on a Mac, double-click `make_app.command` once. It creates `LMD.app` in your personal Applications folder (`~/Applications`), which starts this copy of the project. Run it again if you move the project folder.
 
 If downloads that used to work start failing, update yt-dlp:
 ```bash
@@ -44,7 +46,7 @@ venv\Scripts\python -m pip install --upgrade "yt-dlp[default,deno]"    # Windows
 ```
 
 ## Files
-- Downloads go to `dnlds/` in this folder unless you choose another one.
+- Downloads go to `LMD` inside your Downloads folder unless you choose another one.
 - Names look like `Title [video id].mp3` or `Title [video id] 1080p.mp4`. The ID keeps videos with the same title apart.
 - Your choices are remembered in `settings.ini` in this folder.
 
@@ -61,5 +63,13 @@ This tool is for **Educational Use Only**.
 - Respect copyright laws and terms of service of the websites you visit.
 - The developers are not responsible for misuse of this software.
 
-## Cleanup
-To delete the app, simply remove the project folder. Everything except Python and FFmpeg lives inside it, apart from `~/Applications/LMD.app` if you created it.
+## Uninstall
+Delete the LMD folder and its icon. Your downloads are not touched.
+
+| | Folder | Icon |
+|---|---|---|
+| **Windows** | `%LOCALAPPDATA%\LMD` | `LMD` on the desktop and in the Start menu |
+| **Mac** | `~/Library/Application Support/LMD` | `~/Applications/LMD.app` |
+| **Linux** | `~/.local/share/LMD` | `~/.local/share/applications/lmd.desktop` |
+
+Python and FFmpeg stay installed, because other apps may use them.
