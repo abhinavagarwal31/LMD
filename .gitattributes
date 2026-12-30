@@ -4,3 +4,9 @@
 *.sh text eol=lf
 *.png binary
 *.ico binary
+
+# Not needed to use LMD, so leave them out of installs and ZIP downloads.
+/tests export-ignore
+/.github export-ignore
+/.gitignore export-ignore
+/.gitattributes export-ignore
