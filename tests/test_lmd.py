@@ -21,6 +21,7 @@ sys.path.insert(0, PROJECT)
 
 from PySide6.QtWidgets import QApplication
 
+import launch
 from lmd.downloader import MediaDownloader, clean_error, parse_urls
 from lmd.progress import Progress, Step, time_left
 from lmd.tools import find_tool
@@ -197,6 +198,34 @@ class ProgressTests(unittest.TestCase):
         fraction, left = progress.estimate()
         self.assertLess(fraction, 1)
         self.assertGreater(left, 0)
+
+    def test_says_when_a_step_is_late(self):
+        now = [0.0]
+        progress = Progress("Test", clock=lambda: now[0], install=Step(seconds=20))
+        progress.begin("install")
+        now[0] = 25
+        self.assertFalse(progress.late())
+        now[0] = 60
+        self.assertTrue(progress.late())
+
+    def test_slow_program_is_stopped(self):
+        # Its child keeps running and holds the output open, which must not matter.
+        child = "import time; time.sleep(8)"
+        script = f"import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', '{child}']); time.sleep(30)"
+        started = time.monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            launch.run_quietly(sys.executable, "-c", script, limit=2)
+        self.assertLess(time.monotonic() - started, 6)
+        self.assertEqual(launch.run_quietly(sys.executable, "-c", "print('hi')", limit=20)[1].strip(), "hi")
+
+    @unittest.skipUnless(sys.platform == "linux" and subprocess.run(
+        ["sudo", "-n", "true"], capture_output=True).returncode == 0, "needs Linux and sudo without a password")
+    def test_slow_program_is_stopped_as_root(self):
+        started = time.monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            launch.run_quietly("sudo", "sleep", "30", limit=2)
+        self.assertLess(time.monotonic() - started, 6)
+        self.assertEqual(launch.run_quietly("sudo", "echo", "hi", limit=20), (True, "hi\n"))
 
     def test_time_left_is_readable(self):
         self.assertEqual([time_left(s) for s in (3, 22, 58, 100)],

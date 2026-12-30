@@ -31,8 +31,15 @@ class Step:
         if self.measured:
             return max(self.size - self.received, 0) / speed + self.seconds
         expected = self.seconds + self.size / speed
-        spent = now - self.started if self.started is not None else 0
-        return max(expected - spent, expected * 0.05)  # late, but not done yet
+        return max(expected - self.spent(now), expected * 0.05)  # late, but not done yet
+
+    def spent(self, now):
+        return now - self.started if self.started is not None else 0
+
+    def late(self, speed, now):
+        """Whether it has run for so long that its estimate means nothing."""
+        expected = self.seconds + self.size / speed
+        return not (self.finished or self.measured) and self.spent(now) > expected * 1.5 + 10
 
 
 class Progress:
@@ -71,13 +78,20 @@ class Progress:
 
     def estimate(self):
         """Return (fraction done, seconds left). The fraction never goes down."""
-        now = self._clock()
-        # Blending in two seconds at a typical speed steadies the first estimates.
-        speed = (self._network_bytes + 2 * TYPICAL_SPEED) / (self._network_time + 2)
+        now, speed = self._clock(), self._speed()
         left = sum(step.remaining(speed, now) for step in self._steps.values())
         elapsed = now - self._begun
         self._shown = max(self._shown, min(elapsed / (elapsed + left or 1), 0.99))
         return self._shown, left
+
+    def late(self):
+        """Whether a step is taking much longer than expected."""
+        now, speed = self._clock(), self._speed()
+        return any(step.late(speed, now) for step in self._steps.values())
+
+    def _speed(self):
+        # Blending in two seconds at a typical speed steadies the first estimates.
+        return (self._network_bytes + 2 * TYPICAL_SPEED) / (self._network_time + 2)
 
     def __enter__(self):
         if self._live:
@@ -98,9 +112,10 @@ class Progress:
     def _animate(self):
         while not self._stop.wait(INTERVAL):
             fraction, left = self.estimate()
+            note = "taking longer than expected" if self.late() else time_left(left)
             filled = int(WIDTH * fraction)
             bar = self._full * filled + self._empty * (WIDTH - filled)
-            self._write(f"{self._title}  [{bar}] {fraction:4.0%}  {time_left(left)}")
+            self._write(f"{self._title}  [{bar}] {fraction:4.0%}  {note}")
 
     @staticmethod
     def _write(text, end=""):

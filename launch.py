@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -52,11 +53,32 @@ def venv_works():
         return False
 
 
-def run_quietly(*command):
-    """Run a program without showing its output. Returns (succeeded, output)."""
-    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            encoding="utf-8", errors="replace", **HIDDEN)
-    return result.returncode == 0, result.stdout
+def run_quietly(*command, limit=None):
+    """Run a program without showing its output. Returns (succeeded, output).
+
+    After `limit` seconds the program is stopped and TimeoutExpired is raised.
+    """
+    as_root = limit and command[0] == "sudo"
+    if as_root:  # only root can stop it, so have it stopped from the inside
+        command = ["sudo", "timeout", "--foreground", str(limit), *command[1:]]
+    # A file, because programs left behind by a stopped one would keep a pipe open.
+    with tempfile.TemporaryFile() as log:
+        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log,
+                                   stderr=subprocess.STDOUT, **HIDDEN)
+        try:
+            code = process.wait(None if as_root else limit)
+        except subprocess.TimeoutExpired:
+            process.terminate()
+            try:
+                process.wait(10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+            raise
+        if as_root and code == 124:  # how `timeout` reports that it stopped the program
+            raise subprocess.TimeoutExpired(command, limit)
+        log.seek(0)
+        return code == 0, log.read().decode("utf-8", "replace")
 
 
 def pip(*args):
@@ -154,14 +176,20 @@ def set_up(assume_yes):
                            "The reason is above; if it is unclear, check your internet connection.")
         if ffmpeg_commands and not failure:
             progress.begin("ffmpeg")
-            output = "\n".join(run_quietly(*command)[1] for command in ffmpeg_commands)
+            output = []
+            try:
+                for limit, command in ffmpeg_commands:
+                    output.append(run_quietly(*command, limit=limit)[1])
+            except subprocess.TimeoutExpired:
+                output.append("The download was too slow, so LMD stopped waiting for it.")
             if not has_ffmpeg():
-                ffmpeg_problem = output
+                ffmpeg_problem = "\n".join(output)
         progress.succeeded = not failure
     if failure:
         sys.exit(failure)
     if ffmpeg_problem is not None:
-        print(f"{last_lines(ffmpeg_problem)}\nFFmpeg could not be installed. The reason is above.", flush=True)
+        print(f"{last_lines(ffmpeg_problem)}\nFFmpeg could not be installed. The reason is above. "
+              "To try again, repeat the setup.", flush=True)
 
 
 def last_lines(text):
@@ -181,17 +209,22 @@ def update_downloader():
 
 
 def ffmpeg_install_commands():
-    """Commands that install FFmpeg with this system's package manager, if it has one."""
+    """Commands that install FFmpeg with this system's package manager, if it has one.
+
+    Each comes with the seconds it may take, or None if stopping it could do harm.
+    """
     if sys.platform == "win32":
         winget = find_tool("winget")
-        return winget and [[winget, "install", "--id", "Gyan.FFmpeg", "--exact", "--source", "winget",
-                            "--accept-package-agreements", "--accept-source-agreements"]]
+        return winget and [(900, [winget, "install", "--id", "Gyan.FFmpeg", "--exact", "--source", "winget",
+                                  "--accept-package-agreements", "--accept-source-agreements"])]
     if sys.platform == "darwin":
         brew = find_tool("brew")
-        return brew and [[brew, "install", "ffmpeg"]]
-    apt = find_tool("apt-get")  # the two libraries are for the app's window
-    return apt and [["sudo", apt, "update"],
-                    ["sudo", apt, "install", "-y", "ffmpeg", "libegl1", "libxcb-cursor0"]]
+        return brew and [(900, [brew, "install", "ffmpeg"])]
+    apt = find_tool("apt-get")
+    packages = ["ffmpeg", "libegl1", "libxcb-cursor0"]  # the two libraries are for the app's window
+    return apt and [(300, ["sudo", apt, "update"]),
+                    (600, ["sudo", apt, "install", "-y", "--download-only", *packages]),
+                    (None, ["sudo", apt, "install", "-y", *packages])]
 
 
 def confirm(question):
@@ -220,7 +253,7 @@ def choose_ffmpeg_install(assume_yes):
         return []
     if not (assume_yes or confirm("Install it now?")):
         return []
-    if commands[0][0] == "sudo":
+    if commands[0][1][0] == "sudo":
         run("sudo", "-v")  # ask for the password now, not in the middle of the progress bar
     return commands
 
