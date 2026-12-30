@@ -1,0 +1,238 @@
+"""End-to-end tests against a local web server with generated media.
+
+Run from the project folder:  venv/bin/python -m unittest discover tests
+"""
+import functools
+import http.server
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from PySide6.QtWidgets import QApplication
+
+from downloader import MediaDownloader, clean_error, find_tool, parse_urls
+from ui import AppUI
+
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map,
+                      ".mpd": "application/dash+xml", ".rss": "application/rss+xml"}
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        if self.path != "/slow.mp4":
+            return super().do_GET()
+        # Trickles ~20 s of data so that a cancel always lands mid-download.
+        self.send_response(200)
+        self.send_header("Content-Type", "video/mp4")
+        self.send_header("Content-Length", str(200 * 16384))
+        self.end_headers()
+        try:
+            for _ in range(200):
+                self.wfile.write(b"\0" * 16384)
+                time.sleep(0.1)
+        except OSError:
+            pass
+
+
+def ffmpeg(*args, cwd=None):
+    subprocess.run([find_tool("ffmpeg"), "-v", "error", "-y", *args], check=True, cwd=cwd)
+
+
+def probe(path):
+    out = subprocess.check_output([find_tool("ffprobe"), "-v", "error", "-show_streams",
+                                   "-show_format", "-of", "json", path])
+    return json.loads(out)
+
+
+def setUpModule():
+    global site, base, server, app
+    site = tempfile.TemporaryDirectory()
+    root = site.name
+    ffmpeg("-f", "lavfi", "-i", "testsrc=size=320x240:rate=10", "-f", "lavfi", "-i", "sine",
+           "-t", "4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "clip.mp4", cwd=root)
+    ffmpeg("-i", "clip.mp4", "-map", "0", "-c", "copy", "-seg_duration", "1", "-f", "dash",
+           "-adaptation_sets", "id=0,streams=v id=1,streams=a", "split.mpd", cwd=root)
+    ffmpeg("-f", "lavfi", "-i", "color=red:size=64x64", "-frames:v", "1", "cover.png", cwd=root)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Handler, directory=root))
+    server.daemon_threads = True
+    base = f"http://127.0.0.1:{server.server_port}"
+    for name, (title, video) in {"one": ("Same title", "clip.mp4"), "two": ("Same title", "clip.mp4?2")}.items():
+        with open(os.path.join(root, name + ".html"), "w") as f:
+            f.write(f'<html><head><title>{title}</title><meta property="og:image" content="{base}/cover.png">'
+                    f'</head><body><video src="{base}/{video}"></video></body></html>')
+    items = "".join(f"<item><title>{t}</title><link>{base}/{u}</link></item>"
+                    for t, u in (("A", "one.html"), ("B", "gone.html"), ("C", "two.html")))
+    with open(os.path.join(root, "list.rss"), "w") as f:
+        f.write(f'<?xml version="1.0"?><rss version="2.0"><channel><title>My list</title>{items}</channel></rss>')
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    app = QApplication.instance() or QApplication([])
+
+
+def tearDownModule():
+    server.shutdown()
+    server.server_close()
+    site.cleanup()
+
+
+class DownloadCase(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.out = os.path.join(tmp.name, "100% mine")  # '%' is special to yt-dlp
+        self.settings = os.path.join(tmp.name, "settings.ini")
+
+    def files(self):
+        return sorted(os.listdir(self.out)) if os.path.isdir(self.out) else []
+
+
+class DownloaderTests(DownloadCase):
+    def run_batch(self, *pages, mode="audio", quality="mp3"):
+        events = []
+        MediaDownloader().download([f"{base}/{p}" for p in pages], self.out, mode, quality, events.append)
+        return events
+
+    def test_split_streams_are_one_job_with_steady_progress(self):
+        events = self.run_batch("split.mpd", mode="video", quality="best")
+        self.assertEqual({e["id"] for e in events}, {0})
+        self.assertEqual(events[-1]["status"], "finished")
+        progress = [e["percentage"] for e in events if "percentage" in e]
+        self.assertEqual(progress, sorted(progress))
+        self.assertEqual(progress[-1], 100)
+        self.assertEqual(len(self.files()), 1)
+        kinds = {s["codec_type"] for s in probe(os.path.join(self.out, self.files()[0]))["streams"]}
+        self.assertEqual(kinds, {"video", "audio"})
+
+    def test_mp3_is_converted_tagged_and_has_cover(self):
+        events = self.run_batch("one.html")
+        statuses = [e["status"] for e in events]
+        self.assertEqual(statuses[-1], "finished")
+        self.assertIn("processing", statuses)
+        self.assertLess(statuses.index("downloading"), statuses.index("processing"))
+        self.assertEqual(len(self.files()), 1)
+        info = probe(os.path.join(self.out, self.files()[0]))
+        self.assertEqual({s["codec_name"] for s in info["streams"]}, {"mp3", "mjpeg"})
+        self.assertIn("Same title", info["format"]["tags"]["title"])
+
+    def test_same_title_does_not_collide(self):
+        self.run_batch("one.html", "two.html")
+        self.assertEqual(len(self.files()), 2)
+
+    def test_second_download_is_reported_as_existing(self):
+        self.run_batch("one.html")
+        self.assertEqual(self.run_batch("one.html")[-1]["existing"], 1)
+        self.assertEqual(len(self.files()), 1)
+
+    def test_original_and_mp3_can_coexist(self):
+        self.run_batch("one.html", quality="original")
+        self.run_batch("one.html")
+        self.assertEqual({os.path.splitext(f)[1] for f in self.files()}, {".m4a", ".mp3"})
+
+    def test_every_video_quality_works(self):
+        for quality in ("best", "compatible", "1080", "720", "480"):
+            with self.subTest(quality):
+                self.assertEqual(self.run_batch("split.mpd", mode="video", quality=quality)[-1]["status"], "finished")
+
+    def test_failure_has_reason_and_batch_continues(self):
+        events = self.run_batch("missing.mp4", "one.html")
+        last = {e["id"]: e for e in events}
+        self.assertEqual(last[0]["status"], "error")
+        self.assertIn("404", last[0]["error"])
+        self.assertEqual(last[1]["status"], "finished")
+
+    def test_dead_playlist_item_does_not_stop_the_rest(self):
+        events = self.run_batch("list.rss")
+        self.assertEqual(events[-1]["status"], "error")
+        self.assertIn("Saved 2, failed 1", events[-1]["error"])
+        self.assertEqual(len(self.files()), 2)
+
+    def test_cancel_stops_current_and_pending(self):
+        events, downloader = [], MediaDownloader()
+
+        def callback(event):
+            events.append(event)
+            if event["status"] == "downloading":
+                downloader.cancel()
+        started = time.monotonic()
+        downloader.download([f"{base}/slow.mp4", f"{base}/one.html"], self.out, "video", "best", callback)
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertEqual({e["id"]: e["status"] for e in events}, {0: "cancelled", 1: "cancelled"})
+
+
+class ParsingTests(unittest.TestCase):
+    def test_parse_urls(self):
+        urls, invalid = parse_urls(" https://a.com/x \n\nyoutu.be/abc\nhttps://a.com/x\nhello world\n")
+        self.assertEqual(urls, ["https://a.com/x", "https://youtu.be/abc"])
+        self.assertEqual(invalid, ["hello world"])
+
+    def test_clean_error(self):
+        raw = "\x1b[0;31mERROR:\x1b[0m [youtube] abc: Video unavailable (caused by <HTTPError 404>)"
+        self.assertEqual(clean_error(raw), "abc: Video unavailable")
+
+
+class UiTests(DownloadCase):
+    def make_window(self):
+        window = AppUI(self.settings)
+        window.folder_input.setText(self.out)
+        window.show()
+        self.addCleanup(window.deleteLater)
+        return window
+
+    def wait(self, window):
+        deadline = time.monotonic() + 30
+        while window.is_running():
+            self.assertLess(time.monotonic(), deadline, "batch did not finish")
+            app.processEvents()
+            time.sleep(0.01)
+
+    def test_one_row_per_link_and_failed_links_stay_for_retry(self):
+        window = self.make_window()
+        window.url_input.setPlainText(f"{base}/split.mpd\n{base}/missing.mp4")
+        window.start_download()
+        self.assertFalse(window.btn_download.isEnabled())
+        self.wait(window)
+        self.assertEqual(len(window.rows), 2)
+        self.assertEqual(window.rows[0].detail.text(), "Done")
+        self.assertIn("404", window.rows[1].detail.text())
+        self.assertEqual(window.url_input.toPlainText(), f"{base}/missing.mp4")
+        self.assertTrue(window.btn_download.isEnabled())
+        self.assertEqual(window.core._state, "error")
+        self.assertEqual(window.batch_progress(), 100)
+
+    def test_bad_input_and_folder_are_explained(self):
+        window = self.make_window()
+        window.start_download()
+        self.assertIn("at least one link", window.message.text())
+        window.url_input.setPlainText("not a link")
+        window.start_download()
+        self.assertIn("not a link", window.message.text())
+        window.url_input.setPlainText(f"{base}/one.html")
+        window.folder_input.setText("/dev/null/nope")
+        window.start_download()
+        self.assertIn("Can't use that folder", window.message.text())
+        self.assertFalse(window.is_running())
+
+    def test_settings_are_remembered(self):
+        window = self.make_window()
+        window.radio_video.setChecked(True)
+        window.video_quality.setCurrentIndex(3)
+        window.close()
+        again = AppUI(self.settings)
+        self.addCleanup(again.deleteLater)
+        self.assertEqual(again.mode(), "video")
+        self.assertEqual(again.video_quality.currentData(), "720")
+        self.assertEqual(again.folder_input.text(), self.out)
+
+
+if __name__ == "__main__":
+    unittest.main()
