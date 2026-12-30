@@ -46,19 +46,81 @@ jobs:
           venv/bin/python --version
           venv/bin/python -m unittest discover -v tests
 
-  # A PC without Python: hide it from PATH, so LMD.bat has to install it.
-  windows-without-python:
-    runs-on: windows-latest
+  # Install the way a user does, then open LMD from the icon that was created.
+  installer:
+    if: github.event_name == 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    env:
+      LMD_BRANCH: ${{ github.ref_name }}
+      LMD_YES: 1
+      LMD_NO_START: 1
     steps:
       - uses: actions/checkout@v4
-      - name: Set up with LMD.bat
-        shell: cmd
+
+      # Python is hidden from PATH, so that it has to be installed too.
+      - name: Install (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
         run: |
-          set "PATH=%SystemRoot%\System32;%LOCALAPPDATA%\Microsoft\WindowsApps"
-          LMD.bat --setup-only --yes
-      - name: Test
-        shell: cmd
+          $env:PATH = "$env:SystemRoot\System32;$env:LOCALAPPDATA\Microsoft\WindowsApps"
+          Get-Content -Raw install.ps1 | Invoke-Expression
+      - name: Open from the desktop icon (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
         run: |
-          venv\Scripts\python --version
-          venv\Scripts\python -m unittest discover -v tests
+          $desktop = [Environment]::GetFolderPath('Desktop')
+          $startMenu = [Environment]::GetFolderPath('Programs')
+          if (-not (Test-Path "$startMenu\LMD.lnk")) { throw 'No Start menu icon' }
+          $link = (New-Object -ComObject WScript.Shell).CreateShortcut("$desktop\LMD.lnk")
+          $link | Format-List TargetPath, Arguments, WorkingDirectory, IconLocation
+          Start-Process "$desktop\LMD.lnk"
+          foreach ($i in 1..30) {
+            Start-Sleep 1
+            $window = Get-Process | Where-Object MainWindowTitle -eq 'Local Media Downloader'
+            if ($window) { break }
+          }
+          Get-Content "$env:LOCALAPPDATA\LMD\lmd.log"
+          Get-Process | Where-Object MainWindowTitle | Format-Table Name, MainWindowTitle
+          Start-Sleep 3
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $area = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $image = New-Object Drawing.Bitmap $area.Width, $area.Height
+          [Drawing.Graphics]::FromImage($image).CopyFromScreen(0, 0, 0, 0, $image.Size)
+          $image.Save("$PWD\windows.png")
+          if (-not $window) { throw 'The LMD window did not open' }
+          $window.CloseMainWindow() | Out-Null
+          Start-Sleep 5
+          if (Get-Process | Where-Object MainWindowTitle -eq 'Local Media Downloader') { throw 'LMD did not close' }
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os == 'Windows'
+        with:
+          name: windows-screenshot
+          path: windows.png
+
+      - name: Install Qt libraries (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1 desktop-file-utils
+      - name: Install (macOS, Linux)
+        if: runner.os != 'Windows'
+        run: bash -c "$(cat install.sh)"
+      - name: Open from the app icon (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          open ~/Applications/LMD.app
+          sleep 10
+          pgrep -fl main.py
+      - name: Open from the menu entry (Linux)
+        if: runner.os == 'Linux'
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          entry=~/.local/share/applications/lmd.desktop
+          desktop-file-validate $entry
+          eval "$(sed -n 's/^Exec=//p' $entry)" &
+          sleep 8
+          pgrep -fl main.py
