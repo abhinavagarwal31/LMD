@@ -12,21 +12,29 @@ A completely FREE, local-only application to download high-quality audio and vid
 - **Cancel and retry**: Unfinished links stay in the box, so pressing Start again retries them.
 - **Private**: Runs locally. No accounts or API keys.
 
-## Prerequisites
-| | Windows | Mac | Linux (Debian, Ubuntu) |
-|---|---|---|---|
-| **Python 3.11+** | `winget install Python.Python.3.13` | `brew install python` | `sudo apt install python3 python3-venv` |
-| **FFmpeg** | `winget install Gyan.FFmpeg` | `brew install ffmpeg` | `sudo apt install ffmpeg` |
-
-On Linux, Qt may also need `sudo apt install libxcb-cursor0 libegl1`.
-
 ## Running
+Download the project (**Code → Download ZIP**), extract it, then:
+
 - **Windows**: double-click `LMD.bat`. Keep the console window open while you use the app.
 - **Mac**: double-click `LMD.command`.
 - **Linux**: run `./LMD.command` in a terminal.
 
-The first run creates a virtual environment in this folder and installs everything into it. After that it checks for a newer yt-dlp once a week, because sites change often and old versions stop working. All of this lives in `launch.py`, which you can also run directly with `python launch.py`.
+LMD needs **Python 3.11+** and **FFmpeg**. If either is missing, the launcher offers to install it with winget (Windows), [Homebrew](https://brew.sh) (Mac) or apt (Debian, Ubuntu). To install them yourself instead:
 
+| Windows | Mac | Linux (Debian 12+, Ubuntu 24.04+) |
+|---|---|---|
+| `winget install Python.Python.3.13` | `brew install python` | `sudo apt install python3 python3-venv` |
+| `winget install Gyan.FFmpeg` | `brew install ffmpeg` | `sudo apt install ffmpeg libegl1 libxcb-cursor0` |
+
+The first run also creates a virtual environment in this folder and installs everything else into it. After that it checks for a newer yt-dlp once a week, because sites change often and old versions stop working.
+
+### If your system blocks the launcher
+Windows and macOS distrust scripts downloaded from the internet.
+
+- **Windows**: before extracting, right-click the ZIP, choose **Properties**, tick **Unblock** and press **OK**.
+- **Mac**: try to open it once, then go to **System Settings → Privacy & Security** and choose **Open Anyway**.
+
+### Spotlight on a Mac
 To start it from Spotlight on a Mac, double-click `make_app.command` once. It creates `LMD.app` in your personal Applications folder (`~/Applications`), which starts this copy of the project. Run it again if you move the project folder.
 
 If downloads that used to work start failing, update yt-dlp:
