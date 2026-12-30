@@ -22,24 +22,18 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
 
-      - name: Install FFmpeg (Windows)
-        if: runner.os == 'Windows'
-        run: choco install ffmpeg --no-progress -y
-      - name: Install FFmpeg (macOS)
-        if: runner.os == 'macOS'
-        run: brew install ffmpeg
-      - name: Install FFmpeg and Qt libraries (Linux)
+      - name: Install Qt libraries (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1
+        run: sudo apt-get update && sudo apt-get install -y libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1
 
-      # Set up through the real launcher, so that it is tested too.
+      # Set up through the real launchers, which also install FFmpeg.
       - name: Set up with LMD.bat
         if: runner.os == 'Windows'
         shell: cmd
-        run: LMD.bat --setup-only
+        run: LMD.bat --setup-only --yes
       - name: Set up with LMD.command
         if: runner.os != 'Windows'
-        run: ./LMD.command --setup-only
+        run: ./LMD.command --setup-only --yes
 
       - name: Test (Windows)
         if: runner.os == 'Windows'
@@ -51,3 +45,20 @@ jobs:
         run: |
           venv/bin/python --version
           venv/bin/python -m unittest discover -v tests
+
+  # A PC without Python: hide it from PATH, so LMD.bat has to install it.
+  windows-without-python:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up with LMD.bat
+        shell: cmd
+        run: |
+          set "PATH=%SystemRoot%\System32;%LOCALAPPDATA%\Microsoft\WindowsApps"
+          LMD.bat --setup-only --yes
+      - name: Test
+        shell: cmd
+        run: |
+          venv\Scripts\python --version
+          venv\Scripts\python -m unittest discover -v tests
