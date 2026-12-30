@@ -5,63 +5,50 @@ A completely FREE, local-only application to download high-quality audio and vid
 **No Ads. No Subscriptions. No Accounts.**
 
 ## Features
-- **High Quality Audio**: Downloads best available audio and converts to 320kbps MP3.
-- **High Quality Video**: Merges best video + best audio streams into MP4.
-- **Batch Processing**: Paste multiple links to download them all at once.
-- **Privacy Focused**: Runs entirely locally. No API keys required.
-- **Modern UI**: Full dark mode interface using the robust Qt framework.
+- **Audio**: 320 kbps MP3 with title, artist and cover art, or the original format without re-encoding.
+- **Video**: Best available, H.264 for maximum compatibility, or capped at 1080p, 720p or 480p.
+- **Batches**: Paste many links. Each gets its own progress, speed, time left and, if it fails, the reason.
+- **Playlists**: Playlist links download every item, and an unavailable item doesn't stop the rest. A link to one video inside a playlist downloads only that video.
+- **Cancel and retry**: Unfinished links stay in the box, so pressing Start again retries them.
+- **Private**: Runs locally. No accounts or API keys.
 
 ## Prerequisites
-- **Python 3.8+**: Ensure you have Python installed.
-- **FFmpeg**: Required for media processing.
+- **Python 3.10+**
+- **FFmpeg** (includes ffprobe):
     - **Mac**: `brew install ffmpeg`
     - **Windows**: [Download FFmpeg](https://ffmpeg.org/download.html)
     - **Linux**: `sudo apt install ffmpeg`
 
-## Installation (Virtual Environment)
+## Running
 
-It is **CRITICAL** to install dependencies in a virtual environment to keep your system clean.
+### Mac
+Double-click `LMD.command`. The first run creates a virtual environment in this folder and installs everything into it. After that it checks for a newer yt-dlp once a week, because sites change often and old versions stop working.
 
-1.  **Open Terminal / Command Prompt** inside this project folder.
+To start it from Spotlight, double-click `make_app.command` once. It creates `LMD.app` in your personal Applications folder (`~/Applications`), which starts this copy of the project. Run it again if you move the project folder.
 
-2.  **Create the Virtual Environment**:
-    ```bash
-    # Mac / Linux
-    python3 -m venv venv
+### Any platform, from a terminal
+```bash
+python3 -m venv venv                 # Windows: python -m venv venv
+source venv/bin/activate             # Windows: venv\Scripts\activate
+pip install -r requirements.txt
+python main.py
+```
 
-    # Windows
-    python -m venv venv
-    ```
+If downloads that used to work start failing, update yt-dlp:
+```bash
+pip install --upgrade "yt-dlp[default,deno]"
+```
 
-3.  **Activate the Virtual Environment**:
-    ```bash
-    # Mac / Linux
-    source venv/bin/activate
+## Files
+- Downloads go to `dnlds/` in this folder unless you choose another one.
+- Names look like `Title [video id].mp3` or `Title [video id] 1080p.mp4`. The ID keeps videos with the same title apart.
+- Your choices are remembered in `settings.ini` in this folder.
 
-    # Windows
-    venv\Scripts\activate
-    ```
-
-4.  **Install Dependencies**:
-    ```bash
-    pip install -r requirements.txt
-    ```
-
-## Usage
-
-1.  Ensure your virtual environment is activated.
-2.  **Run the Application**:
-    - **Option A (Easy)**: Double-click the `LMD.command` file in the project folder.
-    - **Option B (Terminal)**:
-      ```bash
-      python main.py
-      ```
-3.  **Paste Links**: One URL per line.
-4.  **Select Mode**:
-    - **Audio Only**: Best for music/podcasts.
-    - **Video + Audio**: Best for watching offline.
-5.  **Select Folder**: Choose where to save files.
-6.  **Download**: Click start and watch the progress.
+## Tests
+```bash
+venv/bin/python -m unittest discover tests
+```
+The tests use generated media and a local web server, so they need FFmpeg but no internet.
 
 ## Disclaimer
 This tool is for **Educational Use Only**.
@@ -70,4 +57,4 @@ This tool is for **Educational Use Only**.
 - The developers are not responsible for misuse of this software.
 
 ## Cleanup
-To delete the app, simply remove the project folder. Nothing is installed globally.
+To delete the app, simply remove the project folder. Everything except Python and FFmpeg lives inside it, apart from `~/Applications/LMD.app` if you created it.
