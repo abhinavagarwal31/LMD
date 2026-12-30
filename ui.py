@@ -13,9 +13,10 @@ from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFileDialog,
                                QVBoxLayout, QWidget)
 
 from downloader import (AUDIO_QUALITIES, VIDEO_QUALITIES, MediaDownloader,
-                        find_js_runtimes, find_tool, normalize_url, parse_urls)
+                        find_js_runtimes, normalize_url, parse_urls)
 from hud import (ACCENT, ERROR, MUTED, SUCCESS, TEXT, Backdrop, Core, Panel,
                  SegmentBar, TypedLabel, mono_font)
+from tools import find_tool
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_FOLDER = os.path.join(APP_DIR, "dnlds")

@@ -8,14 +8,14 @@ Event statuses: starting, downloading, processing, finished, error, cancelled.
 """
 import os
 import re
-import shutil
-import sys
 import threading
 import time
 
 import yt_dlp
 from yt_dlp.postprocessor.common import PostProcessor
 from yt_dlp.utils import DownloadCancelled
+
+from tools import find_tool
 
 # Choices offered by the UI, as (key, label). The first entry is the default.
 AUDIO_QUALITIES = [
@@ -30,28 +30,7 @@ VIDEO_QUALITIES = [
     ("480", "Up to 480p"),
 ]
 
-# Places package managers install to. Apps that aren't started from a terminal,
-# or that were open during the install, often don't have these in PATH.
-if os.name == "nt":
-    EXTRA_TOOL_DIRS = [
-        os.path.join(sys.prefix, "Scripts"),
-        os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WinGet\Links"),
-        os.path.expandvars(r"%ProgramData%\chocolatey\bin"),
-        os.path.expanduser(r"~\scoop\shims"),
-    ]
-else:
-    EXTRA_TOOL_DIRS = [
-        os.path.join(sys.prefix, "bin"),
-        "/opt/homebrew/bin",
-        "/usr/local/bin",
-        os.path.expanduser("~/.deno/bin"),
-    ]
 PROGRESS_INTERVAL = 0.1  # seconds between progress events
-
-
-def find_tool(name):
-    """Return the full path of an executable, or None."""
-    return shutil.which(name) or shutil.which(name, path=os.pathsep.join(EXTRA_TOOL_DIRS))
 
 
 def find_js_runtimes():

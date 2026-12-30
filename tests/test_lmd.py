@@ -20,7 +20,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from PySide6.QtWidgets import QApplication
 
-from downloader import MediaDownloader, clean_error, find_tool, parse_urls
+from downloader import MediaDownloader, clean_error, parse_urls
+from tools import find_tool
 from ui import AppUI
 
 
