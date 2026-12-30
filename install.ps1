@@ -19,8 +19,10 @@
 
     $options = @('--setup-only', '--shortcuts')
     if ($env:LMD_YES) { $options += '--yes' }
-    & "$folder\LMD.bat" @options
-    if ($LASTEXITCODE -ne 0) { throw 'LMD could not be set up. The reason is above.' }
+    # Called directly, its output could be piped through PowerShell, which would
+    # hide progress bars and questions. This way it writes to the window itself.
+    $setup = Start-Process "$folder\LMD.bat" -ArgumentList $options -NoNewWindow -Wait -PassThru
+    if ($setup.ExitCode -ne 0) { throw 'LMD could not be set up. The reason is above.' }
 
     Write-Host ''
     Write-Host 'LMD is installed. Open it from the LMD icon on your desktop or in the Start menu.'

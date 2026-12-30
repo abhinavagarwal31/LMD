@@ -8,12 +8,14 @@ Uses only the standard library, so any Python 3.11+ can run it:
     python launch.py --background  start without a console window (used by the shortcuts)
 """
 import os
+import re
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 import shortcuts
+from progress import Progress
 from tools import find_tool
 
 ROOT = Path(__file__).resolve().parent
@@ -47,25 +49,52 @@ def venv_works():
         return False
 
 
-def pip_install(*args):
-    return run(PYTHON, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", *args) == 0
+def pip_install(label, *args):
+    """Install packages with a progress bar. Prints pip's output only if it fails."""
+    version = subprocess.run([PYTHON, "-m", "pip", "--version"], capture_output=True, text=True, **HIDDEN).stdout
+    numbers = re.match(r"pip (\d+)\.(\d+)", version)
+    # "raw" reports bytes in a form made for other programs; pip has it since 24.1.
+    raw = numbers and tuple(map(int, numbers.groups())) >= (24, 1)
+    command = [PYTHON, "-m", "pip", "install", "--disable-pip-version-check",
+               "--progress-bar", "raw" if raw else "off", *args]
+    output = []
+    with Progress(label) as progress:
+        process = subprocess.Popen(
+            command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace",
+            env={**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}, **HIDDEN)
+        current = label
+        for line in process.stdout:
+            line = line.strip()
+            if size := re.match(r"Progress (\d+) of (\d+)", line):
+                progress.update(current, *map(int, size.groups()))
+                continue
+            output.append(line)
+            if (file := re.match(r"Downloading (\S+)", line)) and not file[1].endswith(".metadata"):
+                current = "Downloading " + file[1].rsplit("/")[-1].split("-")[0]
+                progress.update(current)
+            elif line.startswith("Installing collected packages"):
+                progress.update("Installing")
+        progress.succeeded = process.wait() == 0
+    if not progress.succeeded:
+        print("\n".join(output[-15:]), flush=True)
+    return progress.succeeded
 
 
 def set_up():
     if not venv_works():
         print(f"First run: setting up with Python {sys.version.split()[0]}. This can take a few minutes.", flush=True)
-        if run(sys.executable, "-m", "venv", "--clear", VENV) != 0:
+        with Progress("Preparing") as progress:
+            progress.succeeded = run(sys.executable, "-m", "venv", "--clear", VENV) == 0
+        if not progress.succeeded:
             sys.exit("ERROR: Could not create the virtual environment. "
                      "On Debian or Ubuntu, install it with: sudo apt install python3-venv")
     if read(INSTALLED) != read(REQUIREMENTS):
-        print("Installing dependencies...", flush=True)
-        if not pip_install("-r", REQUIREMENTS):
+        if not pip_install("Installing components", "-r", REQUIREMENTS):
             sys.exit("ERROR: Could not install dependencies. The reason is above; if it is unclear, check your internet connection.")
         INSTALLED.write_text(read(REQUIREMENTS), encoding="utf-8")
         UPDATED.touch()
     elif not UPDATED.exists() or time.time() - UPDATED.stat().st_mtime > UPDATE_EVERY:
-        print("Checking for a newer yt-dlp...", flush=True)
-        if pip_install("--upgrade", "yt-dlp[default,deno]"):
+        if pip_install("Checking for a newer yt-dlp", "--upgrade", "yt-dlp[default,deno]"):
             UPDATED.touch()
         else:
             print("Update failed; continuing with the installed version.", flush=True)

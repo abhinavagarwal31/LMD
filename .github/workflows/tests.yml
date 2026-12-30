@@ -68,7 +68,19 @@ jobs:
         shell: powershell
         run: |
           $env:PATH = "$env:SystemRoot\System32;$env:LOCALAPPDATA\Microsoft\WindowsApps"
-          Get-Content -Raw install.ps1 | Invoke-Expression
+          # In its own window, as for a user, with a screenshot every few seconds.
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          New-Item -ItemType Directory screenshots | Out-Null
+          $install = Start-Process powershell -PassThru -ArgumentList '-NoProfile', '-Command', '"Get-Content -Raw install.ps1 | Invoke-Expression"'
+          $handle = $install.Handle  # without this, the exit code is lost
+          $area = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+          for ($i = 0; -not $install.HasExited; $i++) {
+            $image = New-Object Drawing.Bitmap $area.Width, $area.Height
+            [Drawing.Graphics]::FromImage($image).CopyFromScreen(0, 0, 0, 0, $image.Size)
+            $image.Save("$PWD\screenshots\install-$('{0:d3}' -f $i).png")
+            Start-Sleep 2
+          }
+          if ($install.ExitCode -ne 0) { throw "The installer failed with exit code $($install.ExitCode)" }
       - name: Open from the desktop icon (Windows)
         if: runner.os == 'Windows'
         shell: powershell
@@ -91,7 +103,7 @@ jobs:
           $area = [Windows.Forms.Screen]::PrimaryScreen.Bounds
           $image = New-Object Drawing.Bitmap $area.Width, $area.Height
           [Drawing.Graphics]::FromImage($image).CopyFromScreen(0, 0, 0, 0, $image.Size)
-          $image.Save("$PWD\windows.png")
+          $image.Save("$PWD\screenshots\app.png")
           if (-not $window) { throw 'The LMD window did not open' }
           $window.CloseMainWindow() | Out-Null
           Start-Sleep 5
@@ -99,8 +111,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always() && runner.os == 'Windows'
         with:
-          name: windows-screenshot
-          path: windows.png
+          name: windows-screenshots
+          path: screenshots
 
       - name: Install Qt libraries (Linux)
         if: runner.os == 'Linux'
