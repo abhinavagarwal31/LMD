@@ -4,7 +4,7 @@ import sys
 import threading
 import time
 
-from PySide6.QtCore import QObject, QSettings, Qt, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import QObject, QSettings, QStandardPaths, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFileDialog,
                                QHBoxLayout, QLabel, QLineEdit, QMainWindow,
@@ -19,7 +19,8 @@ from hud import (ACCENT, ERROR, MUTED, SUCCESS, TEXT, Backdrop, Core, Panel,
 from tools import find_tool
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_FOLDER = os.path.join(APP_DIR, "dnlds")
+DEFAULT_FOLDER = os.path.normpath(os.path.join(
+    QStandardPaths.writableLocation(QStandardPaths.DownloadLocation), "LMD"))
 SETTINGS_FILE = os.path.join(APP_DIR, "settings.ini")
 FFMPEG_INSTALL = {
     "win32": "winget install Gyan.FFmpeg",
