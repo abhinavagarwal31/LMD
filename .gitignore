@@ -2,4 +2,5 @@ venv/
 __pycache__/
 *.pyc
 dnlds/
+settings.ini
 .DS_Store

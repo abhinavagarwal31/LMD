@@ -1,116 +1,280 @@
+"""Download engine: wraps yt-dlp and reports progress as simple dict events.
+
+Every event carries the `id` of the link it belongs to (its position in the
+batch), so one link is always one row in the UI no matter how many streams,
+conversions or playlist items it involves.
+
+Event statuses: starting, downloading, processing, finished, error, cancelled.
+"""
 import os
-import yt_dlp
+import re
+import shutil
+import sys
 import threading
+import time
+
+import yt_dlp
+from yt_dlp.postprocessor.common import PostProcessor
+from yt_dlp.utils import DownloadCancelled
+
+# Choices offered by the UI, as (key, label). The first entry is the default.
+AUDIO_QUALITIES = [
+    ("mp3", "MP3 (320 kbps)"),
+    ("original", "Original format (no re-encoding)"),
+]
+VIDEO_QUALITIES = [
+    ("best", "Best available"),
+    ("compatible", "Most compatible (H.264)"),
+    ("1080", "Up to 1080p"),
+    ("720", "Up to 720p"),
+    ("480", "Up to 480p"),
+]
+
+# Apps started from Finder often miss these directories in PATH.
+EXTRA_TOOL_DIRS = [
+    os.path.join(sys.prefix, "Scripts" if os.name == "nt" else "bin"),
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    os.path.expanduser("~/.deno/bin"),
+]
+PROGRESS_INTERVAL = 0.1  # seconds between progress events
+
+
+def find_tool(name):
+    """Return the full path of an executable, or None."""
+    return shutil.which(name) or shutil.which(name, path=os.pathsep.join(EXTRA_TOOL_DIRS))
+
+
+def find_js_runtimes():
+    """JavaScript runtimes yt-dlp can use to unlock all YouTube formats."""
+    found = {name: find_tool(name) for name in ("deno", "node", "bun")}
+    return {name: {"path": path} for name, path in found.items() if path}
+
+
+def parse_urls(text):
+    """Split pasted text into (unique links in order, lines that are not links)."""
+    urls, invalid = [], []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        url = normalize_url(line)
+        if url is None:
+            invalid.append(line)
+        elif url not in urls:
+            urls.append(url)
+    return urls, invalid
+
+
+def normalize_url(line):
+    line = line.strip()
+    if re.match(r"https?://[^\s/]+\S*$", line, re.I):
+        return line
+    if re.match(r"[\w-]+(\.[\w-]+)+(/\S*)?$", line):  # e.g. youtu.be/abc
+        return "https://" + line
+    return None
+
+
+def clean_error(message):
+    """Turn a yt-dlp error into one readable sentence."""
+    message = re.sub(r"\x1b\[[0-9;]*m", "", str(message))
+    message = re.sub(r"^ERROR:\s*", "", message)
+    message = re.sub(r"^\[[^\]]+\]\s*", "", message)
+    message = re.split(r"\s*\(caused by |; please report this issue on ", message)[0]
+    return message.strip() or "Unknown error"
+
+
+class _Job:
+    """Tracks one link and acts as yt-dlp's logger and hook target."""
+
+    def __init__(self, job_id, url, emit, cancel_event):
+        self.id = job_id
+        self.url = url
+        self._emit = emit
+        self._cancel = cancel_event
+        self.errors = []
+        self.saved = 0
+        self.existing = 0
+        self.item, self.count = 1, 1
+        self._sizes = {}  # format_id -> expected bytes, for the current item
+        self._done = {}  # format_id -> finished fraction, for the current item
+        self._last_emit = 0.0
+
+    def emit(self, status, **data):
+        self._emit({"id": self.id, "url": self.url, "status": status, **data})
+
+    def check_cancelled(self):
+        if self._cancel.is_set():
+            raise DownloadCancelled("Cancelled")
+
+    # --- yt-dlp logger interface ---
+    def debug(self, message):
+        if "has already been downloaded" in message:
+            self.existing += 1
+        self.check_cancelled()
+
+    def warning(self, message):
+        pass
+
+    def error(self, message):
+        self.errors.append(clean_error(message))
+
+    # --- yt-dlp hooks ---
+    def item_started(self, info):
+        """Called once per video, before its streams are downloaded."""
+        self.check_cancelled()
+        self.item = info.get("playlist_autonumber") or 1
+        self.count = info.get("n_entries") or 1
+        formats = info.get("requested_formats") or [info]
+        sizes = [f.get("filesize") or f.get("filesize_approx") for f in formats]
+        if not all(sizes):
+            sizes = [1] * len(formats)
+        self._sizes = {f.get("format_id"): size for f, size in zip(formats, sizes)}
+        self._done = {}
+        title = info.get("title") or self.url
+        if self.count > 1:
+            title = f"{info.get('playlist_title') or 'Playlist'}: {title}"
+        self.emit("downloading", title=title, **self._position())
+
+    def on_progress(self, d):
+        self.check_cancelled()
+        if d["status"] not in ("downloading", "finished"):
+            return
+        if d["status"] == "finished":
+            fraction = 1.0
+        else:
+            total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+            fraction = min((d.get("downloaded_bytes") or 0) / total, 1.0) if total else 0.0
+        format_id = (d.get("info_dict") or {}).get("format_id")
+        # Size estimates wobble while streaming; never let the bar go backwards.
+        self._done[format_id] = max(fraction, self._done.get(format_id, 0.0))
+
+        now = time.monotonic()
+        if fraction < 1.0 and now - self._last_emit < PROGRESS_INTERVAL:
+            return
+        self._last_emit = now
+        self.emit("downloading", speed=d.get("speed"), eta=d.get("eta"), **self._position())
+
+    def on_postprocess(self, d):
+        self.check_cancelled()
+        # Before any data has arrived this is only cover art being prepared.
+        if d["status"] == "started" and self._done:
+            self.emit("processing", **self._position())
+
+    def on_saved(self, filepath):
+        self.saved += 1
+
+    def _position(self):
+        total = sum(self._sizes.values()) or 1
+        fraction = sum(self._sizes.get(k, 0) * v for k, v in self._done.items()) / total
+        percentage = (self.item - 1 + min(fraction, 1.0)) / self.count * 100
+        return {"percentage": percentage, "item": self.item, "count": self.count}
+
+
+class _ItemStartPP(PostProcessor):
+    """Runs before each video downloads; the only place all chosen streams are known."""
+
+    def __init__(self, job):
+        super().__init__()
+        self._job = job
+
+    def run(self, info):
+        self._job.item_started(info)
+        return [], info
+
 
 class MediaDownloader:
     def __init__(self):
-        pass
+        self._cancel = threading.Event()
 
-    def _progress_hook(self, d, callback):
-        """
-        Adapter to send progress data to the UI callback.
-        """
-        if d['status'] == 'downloading':
+    def cancel(self):
+        """Stop the running batch as soon as possible (safe from any thread)."""
+        self._cancel.set()
+
+    def download(self, urls, output_path, mode, quality, callback):
+        """Download links one after another. Blocks; call from a worker thread."""
+        self._cancel.clear()
+        for job_id, url in enumerate(urls):
+            job = _Job(job_id, url, callback, self._cancel)
+            if self._cancel.is_set():
+                job.emit("cancelled")
+                continue
+            job.emit("starting")
             try:
-                # Calculate percentage
-                total = d.get('total_bytes') or d.get('total_bytes_estimate') or 0
-                downloaded = d.get('downloaded_bytes') or 0
-                percentage = (downloaded / total) * 100 if total > 0 else 0
-                
-                # Get filename (or title if available)
-                filename = os.path.basename(d.get('filename', 'Unknown'))
-                
-                callback({
-                    'status': 'downloading',
-                    'filename': filename,
-                    'percentage': percentage,
-                    'speed': d.get('speed_str', 'N/A'),
-                    'eta': d.get('eta_str', 'N/A')
-                })
+                with yt_dlp.YoutubeDL(self._options(job, output_path, mode, quality)) as ydl:
+                    ydl.add_post_processor(_ItemStartPP(job), when="before_dl")
+                    ydl.download([url])
+            except DownloadCancelled:
+                job.emit("cancelled")
+                continue
             except Exception as e:
-                print(f"Error in progress hook: {e}")
+                job.errors.append(clean_error(e))
+            self._report_result(job)
 
-        elif d['status'] == 'finished':
-            callback({
-                'status': 'finished',
-                'filename': os.path.basename(d.get('filename', 'Unknown')),
-                'percentage': 100
-            })
-        elif d['status'] == 'error':
-             callback({
-                'status': 'error',
-                'filename': 'Error',
-                'percentage': 0
-            })
+    @staticmethod
+    def _report_result(job):
+        if job.errors:
+            error = job.errors[0]
+            if job.saved:
+                error = f"Saved {job.saved}, failed {len(job.errors)}. First problem: {error}"
+            job.emit("error", error=error)
+        elif not job.saved:
+            job.emit("error", error="Nothing to download at this link")
+        else:
+            job.emit("finished", saved=job.saved, existing=job.existing)
 
-    def download_audio(self, urls, output_path, progress_callback):
-        """
-        Downloads audio from the provided URLs.
-        """
-        ydl_opts = {
-            'format': 'bestaudio/best',
-            'outtmpl': os.path.join(output_path, '%(title)s.%(ext)s'),
-            'postprocessors': [{
-                'key': 'FFmpegExtractAudio',
-                'preferredcodec': 'mp3',
-                'preferredquality': '320',
-            }],
-            'progress_hooks': [lambda d: self._progress_hook(d, progress_callback)],
-            'quiet': True,
-            'no_warnings': True,
+    @staticmethod
+    def _options(job, output_path, mode, quality):
+        # The video ID keeps two videos with the same title from colliding.
+        name = "%(title).150B [%(id).40B]"
+        opts = {
+            "logger": job,
+            "noprogress": True,
+            "progress_hooks": [job.on_progress],
+            "postprocessor_hooks": [job.on_postprocess],
+            "post_hooks": [job.on_saved],
+            "ignoreerrors": True,  # one dead playlist item must not stop the rest
+            "noplaylist": True,  # watch?v=X&list=Y means video X, not the whole list
+            "retries": 10,
+            "fragment_retries": 10,
+            "extractor_retries": 3,
+            "socket_timeout": 30,
+            "skip_unavailable_fragments": False,  # fail rather than save a broken file
+            "concurrent_fragment_downloads": 4,
+            "js_runtimes": find_js_runtimes(),
         }
+        ffmpeg = find_tool("ffmpeg")
+        if ffmpeg:
+            opts["ffmpeg_location"] = os.path.dirname(ffmpeg)
 
-        self._run_download(urls, ydl_opts, progress_callback)
-
-    def download_video(self, urls, output_path, progress_callback):
-        """
-        Downloads video with audio from the provided URLs.
-        """
-        ydl_opts = {
-            'format': 'bestvideo+bestaudio/best',
-            'outtmpl': os.path.join(output_path, '%(title)s.%(ext)s'),
-            'merge_output_format': 'mp4',
-            'progress_hooks': [lambda d: self._progress_hook(d, progress_callback)],
-            'quiet': True,
-            'no_warnings': True,
-        }
-        
-        self._run_download(urls, ydl_opts, progress_callback)
-
-    def _run_download(self, urls, opts, callback):
-        """
-        Internal method to run the download process.
-        """
-        try:
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                # Process URLs one by one to better track start/fail at the top level if needed, 
-                # but yt-dlp handles lists well. We pass the list to let yt-dlp handle it.
-                # However, for per-URL failure tracking in UI, it might be better to loop here.
-                # The requirement says "download all links together as a single batch".
-                # But also "Show success / failure status per link."
-                # If we pass a list to ydl.download, if one fails, it might stop or print error.
-                # To ensure we continue and track each, let's iterate.
-                
-                for url in urls:
-                    url = url.strip()
-                    if not url: continue
-                    
-                    # Notify start
-                    callback({'status': 'starting', 'url': url, 'percentage': 0})
-                    
-                    try:
-                        ydl.download([url])
-                        # 'finished' hook handles success
-                    except Exception as e:
-                        callback({'status': 'error', 'url': url, 'error': str(e)})
-                        
-        except Exception as e:
-            callback({'status': 'critical_error', 'error': str(e)})
-
-if __name__ == "__main__":
-    # Test stub
-    def mock_callback(data):
-        print(f"Callback: {data}")
-    
-    dl = MediaDownloader()
-    # dl.download_audio(['https://www.youtube.com/watch?v=dQw4w9WgXcQ'], '.', mock_callback)
+        tags = {"key": "FFmpegMetadata", "add_metadata": True}
+        if mode == "audio":
+            opts["format"] = "bestaudio/best"
+            if quality == "original":
+                # Distinct name: otherwise a later MP3 download of the same video
+                # would treat this file as its source and delete it.
+                name += " original"
+                opts["postprocessors"] = [
+                    {"key": "FFmpegExtractAudio", "preferredcodec": "best"}, tags]
+            else:
+                opts["final_ext"] = "mp3"  # recognise files that are already converted
+                opts["writethumbnail"] = True
+                opts["postprocessors"] = [
+                    {"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "320"},
+                    tags,
+                    {"key": "FFmpegThumbnailsConvertor", "format": "jpg", "when": "before_dl"},
+                    {"key": "EmbedThumbnail"},
+                ]
+        else:
+            # Resolution in the name lets different qualities sit side by side.
+            name += "%(height& {}p|)s"
+            opts["format"] = "bestvideo+bestaudio/best"
+            opts["merge_output_format"] = "mp4"
+            opts["postprocessors"] = [tags]
+            if quality == "compatible":
+                name += " H.264"
+                opts["format_sort"] = ["vcodec:h264", "res", "fps", "acodec:aac"]
+            elif quality != "best":
+                opts["format_sort"] = [f"res:{quality}"]
+        opts["outtmpl"] = os.path.join(output_path.replace("%", "%%"), name + ".%(ext)s")
+        return opts
