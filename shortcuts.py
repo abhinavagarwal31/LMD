@@ -1,7 +1,11 @@
 """Adds LMD to the places people open apps from. Standard library only."""
 import os
+import plistlib
+import shlex
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -11,9 +15,79 @@ def create():
     if sys.platform == "win32":
         _create_windows()
     elif sys.platform == "darwin":
-        subprocess.run([ROOT / "make_app.command"], check=True)
+        _create_mac()
     else:
         _create_linux()
+
+
+MAC_ID = "local.lmd.launcher"
+MAC_LAUNCHER = r"""#!/bin/bash
+PROJECT=@PROJECT@
+alert() {
+    osascript -e 'on run argv' -e 'display alert "LMD could not start" message (item 1 of argv)' -e 'end run' "$1" >/dev/null
+}
+if [ ! -f "$PROJECT/LMD.command" ]; then
+    alert "The LMD folder is no longer at $PROJECT. Install LMD again, or run launch.py --shortcuts from its new location."
+    exit 1
+fi
+cd "$PROJECT" || exit 1
+# Setup takes minutes, so show it in Terminal. Otherwise start without one.
+if [ ! -f venv/.lmd-installed ] || [ requirements.txt -nt venv/.lmd-installed ]; then
+    exec open -a Terminal LMD.command
+fi
+LOG="$HOME/Library/Logs/LMD.log"
+unset __CFBundleIdentifier
+(./LMD.command </dev/null >"$LOG" 2>&1 || alert "$(tail -n 8 "$LOG")") &
+"""
+
+
+def _create_mac():
+    """Build a small LMD.app that starts this folder's copy, so Spotlight finds it."""
+    app = Path.home() / "Applications" / "LMD.app"
+    if app.exists():
+        try:
+            ours = plistlib.loads((app / "Contents/Info.plist").read_bytes())["CFBundleIdentifier"] == MAC_ID
+        except (OSError, KeyError, plistlib.InvalidFileException):
+            ours = False
+        if not ours:
+            sys.exit(f"ERROR: A different app already exists at {app}. Nothing was changed.")
+
+    def tool(*command):
+        subprocess.run(command, check=True, capture_output=True)
+
+    with tempfile.TemporaryDirectory() as folder:
+        new = Path(folder) / "LMD.app"
+        contents, iconset = new / "Contents", Path(folder) / "icon.iconset"
+        for directory in (contents / "MacOS", contents / "Resources", iconset):
+            directory.mkdir(parents=True)
+        for size in (16, 32, 128, 256, 512):
+            for scale, suffix in ((1, ""), (2, "@2x")):
+                pixels = str(size * scale)
+                tool("sips", "-z", pixels, pixels, ROOT / "icon.png",
+                     "--out", iconset / f"icon_{size}x{size}{suffix}.png")
+        tool("iconutil", "-c", "icns", iconset, "-o", contents / "Resources/icon.icns")
+        (contents / "Info.plist").write_bytes(plistlib.dumps({
+            "CFBundleName": "LMD",
+            "CFBundleDisplayName": "LMD",
+            "CFBundleIdentifier": MAC_ID,
+            "CFBundleExecutable": "LMD",
+            "CFBundleIconFile": "icon",
+            "CFBundlePackageType": "APPL",
+            "CFBundleShortVersionString": "1.0",
+            "LSUIElement": True,  # the app it starts has its own Dock icon
+            "LSArchitecturePriority": ["arm64", "x86_64"],
+        }))
+        launcher = contents / "MacOS/LMD"
+        launcher.write_text(MAC_LAUNCHER.replace("@PROJECT@", shlex.quote(str(ROOT))), encoding="utf-8")
+        launcher.chmod(0o755)
+        tool("codesign", "--force", "--sign", "-", new)
+        app.parent.mkdir(exist_ok=True)
+        if app.exists():
+            shutil.rmtree(app)
+        shutil.move(new, app)
+    tool("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework"
+         "/Support/lsregister", "-f", app)
+    print(f"Created {app}")
 
 
 def _create_linux():
