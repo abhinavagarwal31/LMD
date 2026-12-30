@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
-        python: ["3.10", "3.13"]
+        python: ["3.11", "3.13"]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -43,7 +43,11 @@ jobs:
 
       - name: Test (Windows)
         if: runner.os == 'Windows'
-        run: venv\Scripts\python -m unittest discover -v tests
+        run: |
+          venv\Scripts\python --version
+          venv\Scripts\python -m unittest discover -v tests
       - name: Test (macOS, Linux)
         if: runner.os != 'Windows'
-        run: venv/bin/python -m unittest discover -v tests
+        run: |
+          venv/bin/python --version
+          venv/bin/python -m unittest discover -v tests

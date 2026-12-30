@@ -10,9 +10,9 @@ fail() {
 }
 
 for candidate in python3 /opt/homebrew/bin/python3 /usr/local/bin/python3; do
-    if "$candidate" -c "import sys; sys.exit(sys.version_info < (3, 10))" 2>/dev/null; then
+    if "$candidate" -c "import sys; sys.exit(sys.version_info < (3, 11))" 2>/dev/null; then
         "$candidate" launch.py "$@" || fail "LMD stopped unexpectedly. Details are above."
         exit 0
     fi
 done
-fail "Python 3.10 or newer is required (Mac: brew install python)."
+fail "Python 3.11 or newer is required (Mac: brew install python)."

@@ -1,6 +1,6 @@
 """Sets LMD up when needed, then starts it. Works on Windows, macOS and Linux.
 
-Uses only the standard library, so any Python 3.10+ can run it:
+Uses only the standard library, so any Python 3.11+ can run it:
     python launch.py               start the app
     python launch.py --setup-only  install or update everything, then exit
 """
@@ -37,14 +37,14 @@ def pip_install(*args):
 
 def set_up():
     if not venv_works():
-        print("First run: setting up. This can take a few minutes.", flush=True)
+        print(f"First run: setting up with Python {sys.version.split()[0]}. This can take a few minutes.", flush=True)
         if subprocess.run([sys.executable, "-m", "venv", "--clear", VENV]).returncode != 0:
             sys.exit("ERROR: Could not create the virtual environment. "
                      "On Debian or Ubuntu, install it with: sudo apt install python3-venv")
     if modified(INSTALLED) < modified(REQUIREMENTS):
         print("Installing dependencies...", flush=True)
         if not pip_install("-r", REQUIREMENTS):
-            sys.exit("ERROR: Could not install dependencies. Check your internet connection.")
+            sys.exit("ERROR: Could not install dependencies. The reason is above; if it is unclear, check your internet connection.")
         INSTALLED.touch()
         UPDATED.touch()
     elif time.time() - modified(UPDATED) > UPDATE_EVERY:
@@ -56,8 +56,8 @@ def set_up():
 
 
 def main():
-    if sys.version_info < (3, 10):
-        sys.exit("ERROR: Python 3.10 or newer is required.")
+    if sys.version_info < (3, 11):
+        sys.exit("ERROR: Python 3.11 or newer is required.")
     os.chdir(ROOT)
     set_up()
     if "--setup-only" in sys.argv[1:]:

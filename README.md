@@ -15,7 +15,7 @@ A completely FREE, local-only application to download high-quality audio and vid
 ## Prerequisites
 | | Windows | Mac | Linux (Debian, Ubuntu) |
 |---|---|---|---|
-| **Python 3.10+** | `winget install Python.Python.3.13` | `brew install python` | `sudo apt install python3 python3-venv` |
+| **Python 3.11+** | `winget install Python.Python.3.13` | `brew install python` | `sudo apt install python3 python3-venv` |
 | **FFmpeg** | `winget install Gyan.FFmpeg` | `brew install ffmpeg` | `sudo apt install ffmpeg` |
 
 On Linux, Qt may also need `sudo apt install libxcb-cursor0 libegl1`.
