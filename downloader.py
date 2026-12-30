@@ -30,13 +30,22 @@ VIDEO_QUALITIES = [
     ("480", "Up to 480p"),
 ]
 
-# Apps started from Finder often miss these directories in PATH.
-EXTRA_TOOL_DIRS = [
-    os.path.join(sys.prefix, "Scripts" if os.name == "nt" else "bin"),
-    "/opt/homebrew/bin",
-    "/usr/local/bin",
-    os.path.expanduser("~/.deno/bin"),
-]
+# Places package managers install to. Apps that aren't started from a terminal,
+# or that were open during the install, often don't have these in PATH.
+if os.name == "nt":
+    EXTRA_TOOL_DIRS = [
+        os.path.join(sys.prefix, "Scripts"),
+        os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WinGet\Links"),
+        os.path.expandvars(r"%ProgramData%\chocolatey\bin"),
+        os.path.expanduser(r"~\scoop\shims"),
+    ]
+else:
+    EXTRA_TOOL_DIRS = [
+        os.path.join(sys.prefix, "bin"),
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        os.path.expanduser("~/.deno/bin"),
+    ]
 PROGRESS_INTERVAL = 0.1  # seconds between progress events
 
 

@@ -1,5 +1,6 @@
 """Custom-painted widgets that give the app its heads-up-display look."""
 import math
+import sys
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import (QColor, QFont, QFontDatabase, QLinearGradient,
@@ -15,7 +16,9 @@ MUTED = "#7FA9B8"
 
 def mono_font(size, spacing=0.0, bold=False):
     font = QFontDatabase.systemFont(QFontDatabase.FixedFont)
-    font.setPointSizeF(size)
+    if sys.platform == "win32":
+        font.setFamily("Consolas")  # the system default there is Courier New
+    font.setPixelSize(size)  # points would come out a third larger than on a Mac
     font.setBold(bold)
     font.setLetterSpacing(QFont.AbsoluteSpacing, spacing)
     return font

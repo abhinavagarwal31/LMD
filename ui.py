@@ -1,5 +1,6 @@
 import os
 import shutil
+import sys
 import threading
 import time
 
@@ -19,6 +20,10 @@ from hud import (ACCENT, ERROR, MUTED, SUCCESS, TEXT, Backdrop, Core, Panel,
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_FOLDER = os.path.join(APP_DIR, "dnlds")
 SETTINGS_FILE = os.path.join(APP_DIR, "settings.ini")
+FFMPEG_INSTALL = {
+    "win32": "winget install Gyan.FFmpeg",
+    "darwin": "brew install ffmpeg",
+}.get(sys.platform, "sudo apt install ffmpeg")
 
 FIELD = "rgba(0, 20, 30, 200)"
 BORDER = "#1D4A5A"
@@ -27,6 +32,8 @@ POPUP = "#071821"
 STYLESHEET = f"""
     QScrollArea, #rows {{ background: transparent; border: none; }}
     QLabel, QRadioButton {{ color: {TEXT}; }}
+    QMessageBox {{ background-color: {POPUP}; }}
+    QToolTip {{ background-color: {POPUP}; color: {TEXT}; border: 1px solid {BORDER}; }}
     QPlainTextEdit, QLineEdit, QComboBox {{
         background-color: {FIELD}; color: {TEXT};
         border: 1px solid {BORDER}; border-radius: 2px; padding: 5px;
@@ -384,8 +391,8 @@ class AppUI(QMainWindow):
     def check_tools(self):
         """Explain missing tools. Returns False when downloading cannot work."""
         if not (find_tool("ffmpeg") and find_tool("ffprobe")):
-            self.show_message("FFmpeg is missing. Install it (Mac: brew install ffmpeg), "
-                              "then press Start download.", ERROR)
+            self.show_message(f"FFmpeg is missing. Install it with: {FFMPEG_INSTALL}. "
+                              "Then restart this app.", ERROR)
             return False
         if not find_js_runtimes():
             self.show_message("No JavaScript runtime found, so YouTube may offer lower quality. "
