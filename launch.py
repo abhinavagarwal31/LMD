@@ -7,15 +7,18 @@ Uses only the standard library, so any Python 3.11+ can run it:
     python launch.py --shortcuts   also add LMD to the desktop or app menu
     python launch.py --background  start without a console window (used by the shortcuts)
 """
+import json
 import os
 import re
 import subprocess
 import sys
 import time
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import shortcuts
-from progress import Progress
+from progress import Progress, Step
 from tools import find_tool
 
 ROOT = Path(__file__).resolve().parent
@@ -49,55 +52,132 @@ def venv_works():
         return False
 
 
-def pip_install(label, *args):
-    """Install packages with a progress bar. Prints pip's output only if it fails."""
-    version = subprocess.run([PYTHON, "-m", "pip", "--version"], capture_output=True, text=True, **HIDDEN).stdout
-    numbers = re.match(r"pip (\d+)\.(\d+)", version)
+def run_quietly(*command):
+    """Run a program without showing its output. Returns (succeeded, output)."""
+    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            encoding="utf-8", errors="replace", **HIDDEN)
+    return result.returncode == 0, result.stdout
+
+
+def pip(*args):
+    return [PYTHON, "-m", "pip", "--disable-pip-version-check", *args]
+
+
+def download_sizes(*packages):
+    """Ask what pip would download. Returns {file name: bytes}, or {} if that's unknown."""
+    result = subprocess.run(pip("install", "--quiet", "--dry-run", "--report", "-", *packages),
+                            capture_output=True, encoding="utf-8", errors="replace", **HIDDEN)
+
+    def size(url):
+        with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=10) as response:
+            return int(response.headers["Content-Length"])
+
+    try:
+        urls = [item["download_info"]["url"] for item in json.loads(result.stdout)["install"]]
+        with ThreadPoolExecutor(8) as pool:
+            return dict(zip([url.rsplit("/")[-1] for url in urls], pool.map(size, urls)))
+    except (ValueError, KeyError, TypeError, OSError):
+        return {}
+
+
+def install_packages(progress, step, *packages):
+    """Install packages and report the download to the progress bar. Returns (succeeded, output)."""
     # "raw" reports bytes in a form made for other programs; pip has it since 24.1.
-    raw = numbers and tuple(map(int, numbers.groups())) >= (24, 1)
-    command = [PYTHON, "-m", "pip", "install", "--disable-pip-version-check",
-               "--progress-bar", "raw" if raw else "off", *args]
+    if "raw" not in run_quietly(*pip("install", "--help"))[1]:
+        run_quietly(*pip("install", "--quiet", "--upgrade", "pip"))
+    raw = "raw" in run_quietly(*pip("install", "--help"))[1]
+    sizes = download_sizes(*packages)
+    if sizes:
+        step.size = sum(sizes.values())
+
+    process = subprocess.Popen(
+        pip("install", "--progress-bar", "raw" if raw else "off", *packages),
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace",
+        env={**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}, **HIDDEN)
     output = []
-    with Progress(label) as progress:
-        process = subprocess.Popen(
-            command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace",
-            env={**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}, **HIDDEN)
-        current = label
-        for line in process.stdout:
-            line = line.strip()
-            if size := re.match(r"Progress (\d+) of (\d+)", line):
-                progress.update(current, *map(int, size.groups()))
-                continue
-            output.append(line)
-            if (file := re.match(r"Downloading (\S+)", line)) and not file[1].endswith(".metadata"):
-                current = "Downloading " + file[1].rsplit("/")[-1].split("-")[0]
-                progress.update(current)
-            elif line.startswith("Installing collected packages"):
-                progress.update("Installing")
-        progress.succeeded = process.wait() == 0
-    if not progress.succeeded:
-        print("\n".join(output[-15:]), flush=True)
-    return progress.succeeded
+    finished_files, current, so_far, last = 0, 0, 0, time.monotonic()
+    progress.begin("download")
+    for line in process.stdout:
+        line = line.strip()
+        now = time.monotonic()
+        if match := re.match(r"Progress (\d+) of \d+", line):
+            received = int(match[1])
+            progress.received("download", finished_files + received, received - so_far, now - last)
+            so_far, last = received, now
+            continue
+        output.append(line)
+        if match := re.match(r"(Downloading|Using cached) (\S+)", line):
+            finished_files += current
+            current = sizes.get(match[2].rsplit("/")[-1], 0)
+            so_far, last = 0, now
+            progress.received("download", finished_files)
+        elif line.startswith("Installing collected packages"):
+            progress.begin("install")
+    return process.wait() == 0, "\n".join(output)
 
 
-def set_up():
-    if not venv_works():
-        print(f"First run: setting up with Python {sys.version.split()[0]}. This can take a few minutes.", flush=True)
-        with Progress("Preparing") as progress:
-            progress.succeeded = run(sys.executable, "-m", "venv", "--clear", VENV) == 0
-        if not progress.succeeded:
-            sys.exit("ERROR: Could not create the virtual environment. "
-                     "On Debian or Ubuntu, install it with: sudo apt install python3-venv")
-    if read(INSTALLED) != read(REQUIREMENTS):
-        if not pip_install("Installing components", "-r", REQUIREMENTS):
-            sys.exit("ERROR: Could not install dependencies. The reason is above; if it is unclear, check your internet connection.")
-        INSTALLED.write_text(read(REQUIREMENTS), encoding="utf-8")
+def set_up(assume_yes):
+    """Install whatever is missing, behind a single progress bar."""
+    new_venv = not venv_works()
+    new_packages = new_venv or read(INSTALLED) != read(REQUIREMENTS)
+    ffmpeg_commands = choose_ffmpeg_install(assume_yes)  # asks first, so the rest can run alone
+    if not (new_packages or ffmpeg_commands):
+        update_downloader()
+        return
+
+    # Typical sizes and times. Real ones replace them as they become known.
+    download = Step(size=130e6, measured=True)
+    steps = {}
+    if new_venv:
+        steps["venv"] = Step(seconds=8)
+    if new_packages:
+        steps |= {"check": Step(seconds=5), "download": download, "install": Step(seconds=10 if os.name == "nt" else 5)}
+    if ffmpeg_commands:
+        steps["ffmpeg"] = Step(seconds=20, size=250e6 if os.name == "nt" else 100e6)
+
+    failure = ffmpeg_problem = None
+    with Progress("Setting up LMD", **steps) as progress:
+        if new_venv:
+            progress.begin("venv")
+            succeeded, output = run_quietly(sys.executable, "-m", "venv", "--clear", VENV)
+            if not succeeded:
+                failure = (f"{output}\nERROR: Could not create the virtual environment. "
+                           "On Debian or Ubuntu, install it with: sudo apt install python3-venv")
+        if new_packages and not failure:
+            progress.begin("check")
+            succeeded, output = install_packages(progress, download, "-r", REQUIREMENTS)
+            if succeeded:
+                INSTALLED.write_text(read(REQUIREMENTS), encoding="utf-8")
+                UPDATED.touch()
+            else:
+                failure = (f"{last_lines(output)}\nERROR: Could not install LMD's components. "
+                           "The reason is above; if it is unclear, check your internet connection.")
+        if ffmpeg_commands and not failure:
+            progress.begin("ffmpeg")
+            output = "\n".join(run_quietly(*command)[1] for command in ffmpeg_commands)
+            if not has_ffmpeg():
+                ffmpeg_problem = output
+        progress.succeeded = not failure
+    if failure:
+        sys.exit(failure)
+    if ffmpeg_problem is not None:
+        print(f"{last_lines(ffmpeg_problem)}\nFFmpeg could not be installed. The reason is above.", flush=True)
+
+
+def last_lines(text):
+    return "\n".join(text.strip().splitlines()[-15:])
+
+
+def update_downloader():
+    if UPDATED.exists() and time.time() - UPDATED.stat().st_mtime < UPDATE_EVERY:
+        return
+    with Progress("Checking for updates", update=Step(seconds=6)) as progress:
+        progress.begin("update")
+        progress.succeeded = run_quietly(*pip("install", "--upgrade", "yt-dlp[default,deno]"))[0]
+    if progress.succeeded:
         UPDATED.touch()
-    elif not UPDATED.exists() or time.time() - UPDATED.stat().st_mtime > UPDATE_EVERY:
-        if pip_install("Checking for a newer yt-dlp", "--upgrade", "yt-dlp[default,deno]"):
-            UPDATED.touch()
-        else:
-            print("Update failed; continuing with the installed version.", flush=True)
+    else:
+        print("Continuing with the installed version.", flush=True)
 
 
 def ffmpeg_install_commands():
@@ -126,29 +206,30 @@ def has_ffmpeg():
     return bool(find_tool("ffmpeg") and find_tool("ffprobe"))
 
 
-def ensure_ffmpeg(assume_yes):
-    """Offer to install FFmpeg. The app still opens without it and explains what's missing."""
-    if has_ffmpeg():
-        return
-    print("FFmpeg is needed to convert and merge downloads, and it isn't installed.", flush=True)
+def choose_ffmpeg_install(assume_yes):
+    """Return the commands to install FFmpeg, or [] if it's there or not wanted.
+
+    The app still opens without it and explains what's missing.
+    """
+    if BACKGROUND or has_ffmpeg():  # in the background, nobody could answer
+        return []
+    print("LMD needs FFmpeg to convert and merge downloads, and it isn't installed.", flush=True)
     commands = ffmpeg_install_commands()
     if not commands:
         print("Install it from https://ffmpeg.org/download.html", flush=True)
-        return
+        return []
     if not (assume_yes or confirm("Install it now?")):
-        return
-    for command in commands:
-        run(*command)
-    print("FFmpeg is ready." if has_ffmpeg() else "FFmpeg could not be installed. See above.", flush=True)
+        return []
+    if commands[0][0] == "sudo":
+        run("sudo", "-v")  # ask for the password now, not in the middle of the progress bar
+    return commands
 
 
 def main():
     if sys.version_info < (3, 11):
         sys.exit("ERROR: Python 3.11 or newer is required.")
     os.chdir(ROOT)
-    set_up()
-    if not BACKGROUND:  # nobody could answer; the app itself explains what's missing
-        ensure_ffmpeg(assume_yes="--yes" in sys.argv[1:])
+    set_up(assume_yes="--yes" in sys.argv[1:])
     if "--shortcuts" in sys.argv[1:]:
         shortcuts.create()
     if "--setup-only" in sys.argv[1:]:

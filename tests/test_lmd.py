@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from PySide6.QtWidgets import QApplication
 
 from downloader import MediaDownloader, clean_error, parse_urls
+from progress import Progress, Step, time_left
 from tools import find_tool
 from ui import AppUI
 
@@ -170,6 +171,35 @@ class DownloaderTests(DownloadCase):
         downloader.download([f"{base}/slow.mp4", f"{base}/one.html"], self.out, "video", "best", callback)
         self.assertLess(time.monotonic() - started, 10)
         self.assertEqual({e["id"]: e["status"] for e in events}, {0: "cancelled", 1: "cancelled"})
+
+
+class ProgressTests(unittest.TestCase):
+    def test_estimate_follows_the_real_speed(self):
+        now = [0.0]
+        step = Step(size=100e6, measured=True)
+        progress = Progress("Test", clock=lambda: now[0], check=Step(seconds=4), download=step,
+                            install=Step(seconds=10))
+        progress.begin("check")
+        self.assertAlmostEqual(progress.estimate()[1], 4 + 20 + 10)  # at the typical 5 MB/s
+        now[0] = 4
+        progress.begin("download")
+        fractions = []
+        for second in range(1, 51):  # 100 MB at 2 MB/s
+            now[0] += 1
+            progress.received("download", second * 2e6, 2e6, 1)
+            fraction, left = progress.estimate()
+            fractions.append(fraction)
+        self.assertEqual(fractions, sorted(fractions))
+        self.assertAlmostEqual(left, 10)
+        progress.begin("install")
+        now[0] += 60  # much slower than expected
+        fraction, left = progress.estimate()
+        self.assertLess(fraction, 1)
+        self.assertGreater(left, 0)
+
+    def test_time_left_is_readable(self):
+        self.assertEqual([time_left(s) for s in (3, 22, 58, 100)],
+                         ["a few seconds left", "about 20 seconds left", "about 1 minute left", "about 2 minutes left"])
 
 
 class StartupTests(unittest.TestCase):

@@ -12,7 +12,7 @@ set "ANSWER="
 echo.%* | findstr /c:"--yes" >nul && set "ANSWER=y"
 if not defined ANSWER set /p "ANSWER=Install it now? (Y/N) "
 if /i not "%ANSWER:~0,1%"=="y" goto manual
-winget install --id Python.Python.3.13 --exact --source winget --scope user --accept-package-agreements --accept-source-agreements
+winget install --id Python.Python.3.13 --exact --source winget --scope user --silent --accept-package-agreements --accept-source-agreements
 call :find_python
 if defined PYTHON goto run
 echo Python could not be installed. See above.

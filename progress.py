@@ -1,24 +1,52 @@
-"""A one-line progress bar for the terminal. Standard library only."""
+"""One progress bar, with an estimate of the time left, for a job made of several steps.
+
+Standard library only.
+"""
 import shutil
 import sys
 import threading
 import time
 
-WIDTH = 24
-INTERVAL = 0.12  # seconds between redraws
+WIDTH = 28
+INTERVAL = 0.2  # seconds between redraws
+TYPICAL_SPEED = 5e6  # bytes per second, assumed until the real speed is known
+
+
+class Step:
+    """Part of a job: a number of bytes to download, then some seconds of other work.
+
+    A `measured` step reports the bytes it has received. Other steps are judged
+    by the time they have been running.
+    """
+
+    def __init__(self, seconds=0, size=0, measured=False):
+        self.seconds, self.size, self.measured = seconds, size, measured
+        self.received = 0
+        self.started = None
+        self.finished = False
+
+    def remaining(self, speed, now):
+        if self.finished:
+            return 0
+        if self.measured:
+            return max(self.size - self.received, 0) / speed + self.seconds
+        expected = self.seconds + self.size / speed
+        spent = now - self.started if self.started is not None else 0
+        return max(expected - spent, expected * 0.05)  # late, but not done yet
 
 
 class Progress:
-    """Shows what is happening while a `with` block runs.
+    """Draws the bar while a `with` block runs and calls begin() for each step.
 
-    The bar fills up when the total is known and moves back and forth when it
-    isn't. Without a terminal, such as in a log file, only the label is printed.
+    Without a terminal, such as in a log file, only the start and end are printed.
     """
 
-    def __init__(self, label):
-        self.succeeded = True  # set to False inside the block if the step failed
-        self._title = label
-        self._label, self._done, self._total = label, 0, 0
+    def __init__(self, title, clock=time.monotonic, **steps):
+        self.succeeded = True  # set to False inside the block if the job failed
+        self._title, self._steps, self._clock = title, steps, clock
+        self._begun = clock()
+        self._shown = 0.0
+        self._network_bytes, self._network_time = 0, 0.0
         self._live = bool(sys.stdout and sys.stdout.isatty())
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._animate, daemon=True)
@@ -28,8 +56,28 @@ class Progress:
         except (AttributeError, UnicodeEncodeError):
             self._full, self._empty = "#", "-"
 
-    def update(self, label, done=0, total=0):
-        self._label, self._done, self._total = label, done, total
+    def begin(self, name):
+        """Start a step, which also ends the one before it."""
+        for step in self._steps.values():
+            if step.started is not None:
+                step.finished = True
+        self._steps[name].started = self._clock()
+
+    def received(self, name, total, network_bytes=0, network_time=0.0):
+        """Report a step's bytes so far, and what the last ones say about the speed."""
+        self._steps[name].received = total
+        self._network_bytes += network_bytes
+        self._network_time += network_time
+
+    def estimate(self):
+        """Return (fraction done, seconds left). The fraction never goes down."""
+        now = self._clock()
+        # Blending in two seconds at a typical speed steadies the first estimates.
+        speed = (self._network_bytes + 2 * TYPICAL_SPEED) / (self._network_time + 2)
+        left = sum(step.remaining(speed, now) for step in self._steps.values())
+        elapsed = now - self._begun
+        self._shown = max(self._shown, min(elapsed / (elapsed + left or 1), 0.99))
+        return self._shown, left
 
     def __enter__(self):
         if self._live:
@@ -39,30 +87,33 @@ class Progress:
         return self
 
     def __exit__(self, error, *_):
+        result = "done" if self.succeeded and not error else "failed"
         if self._live:
             self._stop.set()
             self._thread.join()
-            result = "done" if self.succeeded and not error else "failed"
             self._write(f"{self._title}: {result}", end="\n")
+        else:
+            print(f"{self._title}: {result}", flush=True)
 
     def _animate(self):
-        start = time.monotonic()
         while not self._stop.wait(INTERVAL):
-            self._write(self.line(time.monotonic() - start))
-
-    def line(self, elapsed):
-        label, done, total = self._label, self._done, self._total
-        if total:
-            filled = min(WIDTH, WIDTH * done // total)
+            fraction, left = self.estimate()
+            filled = int(WIDTH * fraction)
             bar = self._full * filled + self._empty * (WIDTH - filled)
-            return f"[{bar}] {100 * done // total:3}%  {label} ({done / 1e6:.0f} of {total / 1e6:.0f} MB)"
-        block, travel = 6, WIDTH - 6
-        position = abs(int(elapsed * 12) % (2 * travel) - travel)
-        bar = self._empty * position + self._full * block + self._empty * (travel - position)
-        return f"[{bar}]       {label} ({int(elapsed)}s)"
+            self._write(f"{self._title}  [{bar}] {fraction:4.0%}  {time_left(left)}")
 
     @staticmethod
     def _write(text, end=""):
         columns = shutil.get_terminal_size().columns - 1  # a full line would wrap
         sys.stdout.write("\r" + text[:columns].ljust(columns) + end)
         sys.stdout.flush()
+
+
+def time_left(seconds):
+    """Describe an estimate without pretending to be exact."""
+    if seconds < 8:
+        return "a few seconds left"
+    if seconds < 55:
+        return f"about {round(seconds / 5) * 5} seconds left"
+    minutes = max(round(seconds / 60), 1)
+    return f"about {minutes} minute{'s' if minutes > 1 else ''} left"
