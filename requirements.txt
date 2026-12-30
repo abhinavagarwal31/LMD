@@ -1,2 +1,3 @@
-yt-dlp>=2023.11.16
-PySide6
+# "default" adds the YouTube solver scripts, "deno" the runtime that executes them.
+yt-dlp[default,deno]>=2026.12.12
+PySide6-Essentials>=6.8
