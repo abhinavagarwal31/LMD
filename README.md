@@ -32,12 +32,17 @@ Then open LMD like any other app:
 
 To update LMD, paste the same line again. Your settings are kept. Once a week LMD also checks for a newer yt-dlp when it starts, because sites change often and old versions stop working.
 
-## Run from a copy of the project
-Start it with `LMD.bat` on Windows, or `LMD.command` on Mac and Linux. They set everything up inside the project folder. On a Mac, `make_app.command` creates an `LMD.app` that starts this copy.
+## For developers
+```bash
+git clone https://github.com/abhinavagarwal31/LMD.git
+cd LMD
+```
 
-If you downloaded the project as a ZIP, your system may block the launcher:
-- **Windows**: before extracting, right-click the ZIP, choose **Properties**, tick **Unblock** and press **OK**.
-- **Mac**: try to open it once, then go to **System Settings → Privacy & Security** and choose **Open Anyway**.
+Then start it:
+- **Windows**: `.\LMD.bat`
+- **Mac or Linux**: `./LMD.command`
+
+The first start sets everything up inside this folder, with the same offer to install Python and FFmpeg. To update, run `git pull`. To get an app icon that starts this copy, run `python3 launch.py --shortcuts` (`python` on Windows).
 
 If downloads that used to work start failing, update yt-dlp:
 ```bash
