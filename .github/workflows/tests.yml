@@ -125,7 +125,7 @@ jobs:
         run: |
           open ~/Applications/LMD.app
           sleep 10
-          pgrep -fl main.py
+          pgrep -fl -- "-m lmd"
       - name: Open from the menu entry (Linux)
         if: runner.os == 'Linux'
         env:
@@ -135,4 +135,4 @@ jobs:
           desktop-file-validate $entry
           eval "$(sed -n 's/^Exec=//p' $entry)" &
           sleep 8
-          pgrep -fl main.py
+          pgrep -fl -- "-m lmd"

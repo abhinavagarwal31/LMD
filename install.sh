@@ -16,6 +16,7 @@ main() {
     echo "Downloading LMD..."
     mkdir -p "$folder"
     curl -fsSL "https://github.com/abhinavagarwal31/LMD/archive/refs/heads/$branch.tar.gz" -o "$folder/.download.tar.gz"
+    rm -rf "$folder/lmd" "$folder/assets"  # an update may have dropped files
     tar -xzf "$folder/.download.tar.gz" -C "$folder" --strip-components 1
     rm "$folder/.download.tar.gz"
     "$folder/LMD.command" "${options[@]}"

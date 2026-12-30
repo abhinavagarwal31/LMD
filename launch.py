@@ -17,9 +17,9 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import shortcuts
-from progress import Progress, Step
-from tools import find_tool
+from lmd import shortcuts
+from lmd.progress import Progress, Step
+from lmd.tools import find_tool
 
 ROOT = Path(__file__).resolve().parent
 VENV = ROOT / "venv"
@@ -234,7 +234,7 @@ def main():
         shortcuts.create()
     if "--setup-only" in sys.argv[1:]:
         return 0
-    return run(PYTHON, ROOT / "main.py")
+    return run(PYTHON, "-m", "lmd")
 
 
 def run_in_background():

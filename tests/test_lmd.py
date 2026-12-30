@@ -16,14 +16,15 @@ import time
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+PROJECT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, PROJECT)
 
 from PySide6.QtWidgets import QApplication
 
-from downloader import MediaDownloader, clean_error, parse_urls
-from progress import Progress, Step, time_left
-from tools import find_tool
-from ui import AppUI
+from lmd.downloader import MediaDownloader, clean_error, parse_urls
+from lmd.progress import Progress, Step, time_left
+from lmd.tools import find_tool
+from lmd.ui import AppUI
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -204,8 +205,7 @@ class ProgressTests(unittest.TestCase):
 
 class StartupTests(unittest.TestCase):
     def test_app_starts_and_keeps_running(self):
-        main = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "main.py")
-        process = subprocess.Popen([sys.executable, main], stderr=subprocess.PIPE)
+        process = subprocess.Popen([sys.executable, "-m", "lmd"], cwd=PROJECT, stderr=subprocess.PIPE)
         try:
             process.wait(timeout=5)
         except subprocess.TimeoutExpired:

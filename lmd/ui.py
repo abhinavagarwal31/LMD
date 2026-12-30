@@ -12,13 +12,13 @@ from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFileDialog,
                                QRadioButton, QScrollArea, QSizePolicy,
                                QVBoxLayout, QWidget)
 
-from downloader import (AUDIO_QUALITIES, VIDEO_QUALITIES, MediaDownloader,
-                        find_js_runtimes, normalize_url, parse_urls)
-from hud import (ACCENT, ERROR, MUTED, SUCCESS, TEXT, Backdrop, Core, Panel,
-                 SegmentBar, TypedLabel, mono_font)
-from tools import find_tool
+from .downloader import (AUDIO_QUALITIES, VIDEO_QUALITIES, MediaDownloader,
+                         find_js_runtimes, normalize_url, parse_urls)
+from .hud import (ACCENT, ERROR, MUTED, SUCCESS, TEXT, Backdrop, Core, Panel,
+                  SegmentBar, TypedLabel, mono_font)
+from .tools import find_tool
 
-APP_DIR = os.path.dirname(os.path.abspath(__file__))
+APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # the project folder
 DEFAULT_FOLDER = os.path.normpath(os.path.join(
     QStandardPaths.writableLocation(QStandardPaths.DownloadLocation), "LMD"))
 SETTINGS_FILE = os.path.join(APP_DIR, "settings.ini")

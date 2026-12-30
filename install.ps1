@@ -13,6 +13,9 @@
     Write-Host 'Downloading LMD...'
     Invoke-WebRequest -UseBasicParsing "https://github.com/abhinavagarwal31/LMD/archive/refs/heads/$branch.zip" -OutFile $zip
     New-Item -ItemType Directory -Force $folder | Out-Null
+    foreach ($old in "$folder\lmd", "$folder\assets") {  # an update may have dropped files
+        if (Test-Path $old) { Remove-Item -Recurse -Force $old }
+    }
     & "$env:SystemRoot\System32\tar.exe" -xf $zip -C $folder --strip-components 1
     if ($LASTEXITCODE -ne 0) { throw 'LMD could not be unpacked.' }
     Remove-Item $zip

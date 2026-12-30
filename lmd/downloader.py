@@ -15,7 +15,7 @@ import yt_dlp
 from yt_dlp.postprocessor.common import PostProcessor
 from yt_dlp.utils import DownloadCancelled
 
-from tools import find_tool
+from .tools import find_tool
 
 # Choices offered by the UI, as (key, label). The first entry is the default.
 AUDIO_QUALITIES = [

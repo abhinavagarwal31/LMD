@@ -8,7 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent  # the project folder
 
 
 def create():
@@ -63,7 +63,7 @@ def _create_mac():
         for size in (16, 32, 128, 256, 512):
             for scale, suffix in ((1, ""), (2, "@2x")):
                 pixels = str(size * scale)
-                tool("sips", "-z", pixels, pixels, ROOT / "icon.png",
+                tool("sips", "-z", pixels, pixels, ROOT / "assets" / "icon.png",
                      "--out", iconset / f"icon_{size}x{size}{suffix}.png")
         tool("iconutil", "-c", "icns", iconset, "-o", contents / "Resources/icon.icns")
         (contents / "Info.plist").write_bytes(plistlib.dumps({
@@ -99,7 +99,7 @@ Type=Application
 Name=LMD
 Comment=Download audio and video
 Exec="{ROOT}/venv/bin/python" "{ROOT}/launch.py" --background
-Icon={ROOT}/icon.png
+Icon={ROOT}/assets/icon.png
 Terminal=false
 Categories=AudioVideo;Network;
 """, encoding="utf-8")
@@ -156,7 +156,7 @@ def _save_link(path):
     call(link, 11, (text, "launch.py --background"))  # SetArguments
     call(link, 9, (text, str(ROOT)))  # SetWorkingDirectory
     call(link, 7, (text, "Local Media Downloader"))  # SetDescription
-    call(link, 17, (text, str(ROOT / "icon.ico")), (ctypes.c_int, 0))  # SetIconLocation
+    call(link, 17, (text, str(ROOT / "assets" / "icon.ico")), (ctypes.c_int, 0))  # SetIconLocation
     iid_file = _guid("0000010B-0000-0000-C000-000000000046")
     call(link, 0, (pointer, ctypes.addressof(iid_file)), (pointer, ctypes.addressof(file)))  # QueryInterface
     call(file, 6, (text, path), (wintypes.BOOL, True))  # Save

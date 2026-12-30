@@ -55,6 +55,16 @@ venv\Scripts\python -m pip install --upgrade "yt-dlp[default,deno]"    # Windows
 - Names look like `Title [video id].mp3` or `Title [video id] 1080p.mp4`. The ID keeps videos with the same title apart.
 - Your choices are remembered in `settings.ini` in this folder.
 
+## Project layout
+| | |
+|---|---|
+| `lmd/` | The app: window (`ui.py`, `hud.py`), downloads (`downloader.py`) and setup helpers |
+| `assets/` | Icons |
+| `tests/` | Tests |
+| `launch.py` | Sets LMD up when needed, then starts it |
+| `LMD.bat`, `LMD.command` | Find or install Python, then run `launch.py` |
+| `install.ps1`, `install.sh` | The one-line installers |
+
 ## Tests
 ```bash
 venv/bin/python -m unittest discover tests        # Mac, Linux
