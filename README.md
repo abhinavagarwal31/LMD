@@ -13,30 +13,26 @@ A completely FREE, local-only application to download high-quality audio and vid
 - **Private**: Runs locally. No accounts or API keys.
 
 ## Prerequisites
-- **Python 3.10+**
-- **FFmpeg** (includes ffprobe):
-    - **Mac**: `brew install ffmpeg`
-    - **Windows**: [Download FFmpeg](https://ffmpeg.org/download.html)
-    - **Linux**: `sudo apt install ffmpeg`
+| | Windows | Mac | Linux (Debian, Ubuntu) |
+|---|---|---|---|
+| **Python 3.10+** | `winget install Python.Python.3.13` | `brew install python` | `sudo apt install python3 python3-venv` |
+| **FFmpeg** | `winget install Gyan.FFmpeg` | `brew install ffmpeg` | `sudo apt install ffmpeg` |
+
+On Linux, Qt may also need `sudo apt install libxcb-cursor0 libegl1`.
 
 ## Running
+- **Windows**: double-click `LMD.bat`. Keep the console window open while you use the app.
+- **Mac**: double-click `LMD.command`.
+- **Linux**: run `./LMD.command` in a terminal.
 
-### Mac
-Double-click `LMD.command`. The first run creates a virtual environment in this folder and installs everything into it. After that it checks for a newer yt-dlp once a week, because sites change often and old versions stop working.
+The first run creates a virtual environment in this folder and installs everything into it. After that it checks for a newer yt-dlp once a week, because sites change often and old versions stop working. All of this lives in `launch.py`, which you can also run directly with `python launch.py`.
 
-To start it from Spotlight, double-click `make_app.command` once. It creates `LMD.app` in your personal Applications folder (`~/Applications`), which starts this copy of the project. Run it again if you move the project folder.
-
-### Any platform, from a terminal
-```bash
-python3 -m venv venv                 # Windows: python -m venv venv
-source venv/bin/activate             # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-python main.py
-```
+To start it from Spotlight on a Mac, double-click `make_app.command` once. It creates `LMD.app` in your personal Applications folder (`~/Applications`), which starts this copy of the project. Run it again if you move the project folder.
 
 If downloads that used to work start failing, update yt-dlp:
 ```bash
-pip install --upgrade "yt-dlp[default,deno]"
+venv/bin/python -m pip install --upgrade "yt-dlp[default,deno]"        # Mac, Linux
+venv\Scripts\python -m pip install --upgrade "yt-dlp[default,deno]"    # Windows
 ```
 
 ## Files
@@ -46,9 +42,10 @@ pip install --upgrade "yt-dlp[default,deno]"
 
 ## Tests
 ```bash
-venv/bin/python -m unittest discover tests
+venv/bin/python -m unittest discover tests        # Mac, Linux
+venv\Scripts\python -m unittest discover tests    # Windows
 ```
-The tests use generated media and a local web server, so they need FFmpeg but no internet.
+The tests use generated media and a local web server, so they need FFmpeg but no internet. GitHub runs them on Windows, macOS and Linux after every push.
 
 ## Disclaimer
 This tool is for **Educational Use Only**.
