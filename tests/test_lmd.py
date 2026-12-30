@@ -1,6 +1,8 @@
 """End-to-end tests against a local web server with generated media.
 
-Run from the project folder:  venv/bin/python -m unittest discover tests
+Run from the project folder:
+    venv/bin/python -m unittest discover tests        (macOS, Linux)
+    venv\\Scripts\\python -m unittest discover tests   (Windows)
 """
 import functools
 import http.server
@@ -169,6 +171,21 @@ class DownloaderTests(DownloadCase):
         self.assertEqual({e["id"]: e["status"] for e in events}, {0: "cancelled", 1: "cancelled"})
 
 
+class StartupTests(unittest.TestCase):
+    def test_app_starts_and_keeps_running(self):
+        main = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "main.py")
+        process = subprocess.Popen([sys.executable, main], stderr=subprocess.PIPE)
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass  # still running, as it should be
+        else:
+            self.fail(process.stderr.read().decode(errors="replace"))
+        finally:
+            process.kill()
+            process.communicate()
+
+
 class ParsingTests(unittest.TestCase):
     def test_parse_urls(self):
         urls, invalid = parse_urls(" https://a.com/x \n\nyoutu.be/abc\nhttps://a.com/x\nhello world\n")
@@ -217,7 +234,7 @@ class UiTests(DownloadCase):
         window.start_download()
         self.assertIn("not a link", window.message.text())
         window.url_input.setPlainText(f"{base}/one.html")
-        window.folder_input.setText("/dev/null/nope")
+        window.folder_input.setText(os.path.join(__file__, "nope"))  # inside a file
         window.start_download()
         self.assertIn("Can't use that folder", window.message.text())
         self.assertFalse(window.is_running())
