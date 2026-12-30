@@ -3,4 +3,5 @@ __pycache__/
 *.pyc
 dnlds/
 settings.ini
+lmd.log
 .DS_Store

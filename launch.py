@@ -4,6 +4,8 @@ Uses only the standard library, so any Python 3.11+ can run it:
     python launch.py               start the app
     python launch.py --setup-only  install or update everything, then exit
     python launch.py --yes         install FFmpeg without asking, if it's missing
+    python launch.py --shortcuts   also add LMD to the desktop or app menu
+    python launch.py --background  start without a console window (used by the shortcuts)
 """
 import os
 import subprocess
@@ -11,46 +13,57 @@ import sys
 import time
 from pathlib import Path
 
+import shortcuts
 from tools import find_tool
 
 ROOT = Path(__file__).resolve().parent
 VENV = ROOT / "venv"
 PYTHON = VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 REQUIREMENTS = ROOT / "requirements.txt"
-INSTALLED = VENV / ".lmd-installed"  # touched after installing requirements.txt
+LOG = ROOT / "lmd.log"  # output of the last start without a console
+INSTALLED = VENV / ".lmd-installed"  # copy of the requirements.txt that was installed
 UPDATED = VENV / ".lmd-updated"  # touched after each yt-dlp update
 UPDATE_EVERY = 7 * 24 * 3600  # sites change often and old versions stop working
 
 
-def modified(path):
-    return path.stat().st_mtime if path.exists() else 0
+BACKGROUND = "--background" in sys.argv[1:]
+# Keeps Windows from flashing a console window for each program we run.
+HIDDEN = {"creationflags": subprocess.CREATE_NO_WINDOW} if BACKGROUND and os.name == "nt" else {}
+
+
+def read(path):
+    return path.read_text(encoding="utf-8") if path.exists() else None
+
+
+def run(*command):
+    """Run a program and return its exit code."""
+    return subprocess.run(command, stdout=sys.stdout, stderr=sys.stderr, **HIDDEN).returncode
 
 
 def venv_works():
     try:
-        return subprocess.run([PYTHON, "-c", ""], capture_output=True).returncode == 0
+        return subprocess.run([PYTHON, "-c", ""], capture_output=True, **HIDDEN).returncode == 0
     except OSError:
         return False
 
 
 def pip_install(*args):
-    command = [PYTHON, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", *args]
-    return subprocess.run(command).returncode == 0
+    return run(PYTHON, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", *args) == 0
 
 
 def set_up():
     if not venv_works():
         print(f"First run: setting up with Python {sys.version.split()[0]}. This can take a few minutes.", flush=True)
-        if subprocess.run([sys.executable, "-m", "venv", "--clear", VENV]).returncode != 0:
+        if run(sys.executable, "-m", "venv", "--clear", VENV) != 0:
             sys.exit("ERROR: Could not create the virtual environment. "
                      "On Debian or Ubuntu, install it with: sudo apt install python3-venv")
-    if modified(INSTALLED) < modified(REQUIREMENTS):
+    if read(INSTALLED) != read(REQUIREMENTS):
         print("Installing dependencies...", flush=True)
         if not pip_install("-r", REQUIREMENTS):
             sys.exit("ERROR: Could not install dependencies. The reason is above; if it is unclear, check your internet connection.")
-        INSTALLED.touch()
+        INSTALLED.write_text(read(REQUIREMENTS), encoding="utf-8")
         UPDATED.touch()
-    elif time.time() - modified(UPDATED) > UPDATE_EVERY:
+    elif not UPDATED.exists() or time.time() - UPDATED.stat().st_mtime > UPDATE_EVERY:
         print("Checking for a newer yt-dlp...", flush=True)
         if pip_install("--upgrade", "yt-dlp[default,deno]"):
             UPDATED.touch()
@@ -96,7 +109,7 @@ def ensure_ffmpeg(assume_yes):
     if not (assume_yes or confirm("Install it now?")):
         return
     for command in commands:
-        subprocess.run(command)
+        run(*command)
     print("FFmpeg is ready." if has_ffmpeg() else "FFmpeg could not be installed. See above.", flush=True)
 
 
@@ -105,14 +118,35 @@ def main():
         sys.exit("ERROR: Python 3.11 or newer is required.")
     os.chdir(ROOT)
     set_up()
-    ensure_ffmpeg(assume_yes="--yes" in sys.argv[1:])
+    if not BACKGROUND:  # nobody could answer; the app itself explains what's missing
+        ensure_ffmpeg(assume_yes="--yes" in sys.argv[1:])
+    if "--shortcuts" in sys.argv[1:]:
+        shortcuts.create()
     if "--setup-only" in sys.argv[1:]:
         return 0
-    return subprocess.run([PYTHON, ROOT / "main.py"]).returncode
+    return run(PYTHON, ROOT / "main.py")
+
+
+def run_in_background():
+    """Run main() with its output in a log file, and show a message if it fails."""
+    with open(LOG, "w", encoding="utf-8", errors="replace", buffering=1) as log:
+        sys.stdout = sys.stderr = log
+        try:
+            code = main()
+        except SystemExit as error:
+            code = 1
+            print(error, flush=True)
+    if code and sys.platform == "win32":
+        import ctypes
+        details = "\n".join(LOG.read_text(encoding="utf-8", errors="replace").splitlines()[-8:])
+        ctypes.windll.user32.MessageBoxW(None, f"{details}\n\nFull log: {LOG}", "LMD stopped unexpectedly", 0x10)
+    os._exit(code)  # the usual shutdown would write to the closed log
 
 
 if __name__ == "__main__":
     try:
+        if BACKGROUND:
+            run_in_background()
         sys.exit(main())
     except KeyboardInterrupt:
         pass
