@@ -82,6 +82,7 @@ def setUpModule():
            "-t", "4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "clip.mp4", cwd=root)
     ffmpeg("-i", "clip.mp4", "-map", "0", "-c", "copy", "-seg_duration", "1", "-f", "dash",
            "-adaptation_sets", "id=0,streams=v id=1,streams=a", "split.mpd", cwd=root)
+    ffmpeg("-f", "lavfi", "-i", "testsrc=size=160x120:rate=5", "-t", "2", "-pix_fmt", "yuv420p", "silent.mp4", cwd=root)
     ffmpeg("-f", "lavfi", "-i", "color=red:size=64x64", "-frames:v", "1", "cover.png", cwd=root)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Handler, directory=root))
     server.daemon_threads = True
@@ -174,6 +175,16 @@ class DownloaderTests(DownloadCase):
         self.assertEqual(events[-1]["status"], "error")
         self.assertIn("Saved 2, failed 1", events[-1]["error"])
         self.assertEqual(len(self.files()), 2)
+
+    def test_video_without_sound_is_explained(self):
+        items = "".join(f"<item><title>{n}</title><link>{base}/{n}.mp4</link></item>" for n in ("silent", "clip"))
+        with open(os.path.join(site.name, "mixed.rss"), "w") as f:
+            f.write(f'<?xml version="1.0"?><rss version="2.0"><channel><title>L</title>{items}</channel></rss>')
+        events = self.run_batch("silent.mp4", "mixed.rss")
+        errors = {e["id"]: e["error"] for e in events if e["status"] == "error"}
+        self.assertEqual(errors[0], "This video has no sound, so it was saved as a video instead.")
+        self.assertTrue(errors[1].startswith("Saved 1, failed 1."), errors[1])
+        self.assertEqual({os.path.splitext(name)[1] for name in self.files()}, {".mp3", ".mp4"})
 
     def test_block_spares_the_site_but_not_other_links(self):
         Handler.blocking, Handler.refused = True, 0

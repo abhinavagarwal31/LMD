@@ -98,6 +98,7 @@ class _Job:
         self.errors = []
         self.saved = 0
         self.existing = 0
+        self.silent = 0  # kept as video, because there was no sound to extract
         self.item, self.count = 1, 1
         self._sizes = {}  # format_id -> expected bytes, for the current item
         self._done = {}  # format_id -> finished fraction, for the current item
@@ -120,6 +121,10 @@ class _Job:
         pass
 
     def error(self, message):
+        if "unable to obtain file audio codec" in message:
+            self.silent += 1
+            self.errors.append("This video has no sound, so it was saved as a video instead.")
+            return
         self.errors.append(clean_error(message))
         if is_block(message):
             raise _Blocked(message)
@@ -229,8 +234,9 @@ class MediaDownloader:
     def _report_result(job):
         if job.errors:
             error = job.errors[0]
-            if job.saved:
-                error = f"Saved {job.saved}, failed {len(job.errors)}. First problem: {error}"
+            saved = job.saved - job.silent  # yt-dlp counts silent ones as saved
+            if saved > 0:
+                error = f"Saved {saved}, failed {len(job.errors)}. First problem: {error}"
             job.emit("error", error=error)
         elif not job.saved:
             job.emit("error", error="Nothing to download at this link")
