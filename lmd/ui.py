@@ -29,7 +29,8 @@ FFMPEG_INSTALL = {
 }.get(sys.platform, "sudo apt install ffmpeg")
 
 # Minutes to wait before each automatic retry when a site blocks the connection.
-COOL_DOWNS = (30, 60, 120)
+# A YouTube block we timed was still there after 36 minutes and gone after 70.
+COOL_DOWNS = (60, 60, 120)
 
 FIELD = "rgba(0, 20, 30, 200)"
 BORDER = "#1D4A5A"
