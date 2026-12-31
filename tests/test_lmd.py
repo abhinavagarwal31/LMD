@@ -271,6 +271,27 @@ class StartupTests(unittest.TestCase):
             process.communicate()
 
 
+    def test_starting_twice_shows_the_open_window(self):
+        def start():
+            return subprocess.Popen([sys.executable, "-m", "lmd"], cwd=PROJECT, stderr=subprocess.PIPE)
+        first = start()
+        self.addCleanup(first.communicate)
+        self.addCleanup(first.kill)
+        time.sleep(4)
+        second = start()
+        self.addCleanup(second.communicate)
+        self.addCleanup(second.kill)
+        self.assertEqual(second.wait(timeout=20), 0)
+        self.assertIsNone(first.poll())
+        first.kill()  # like a crash, which must not keep LMD from starting again
+        first.wait()
+        third = start()
+        self.addCleanup(third.communicate)
+        self.addCleanup(third.kill)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            third.wait(timeout=5)
+
+
 class UpdateTests(unittest.TestCase):
     GOOD = {"launch.py": "new = 1", "requirements.txt": "same", "lmd/__init__.py": "", "lmd/__main__.py": "",
             "LMD.command": "#!/bin/bash"}
