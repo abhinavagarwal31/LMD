@@ -4,12 +4,13 @@ Every event carries the `id` of the link it belongs to (its position in the
 batch), so one link is always one row in the UI no matter how many streams,
 conversions or playlist items it involves.
 
-Event statuses: starting, downloading, processing, finished, error, cancelled.
+Event statuses: starting, downloading, processing, finished, error, blocked, cancelled.
 """
 import os
 import re
 import threading
 import time
+from urllib.parse import urlsplit
 
 import yt_dlp
 from yt_dlp.postprocessor.common import PostProcessor
@@ -72,6 +73,20 @@ def clean_error(message):
     return message.strip() or "Unknown error"
 
 
+def is_block(message):
+    """Whether an error means the site is refusing this connection for a while."""
+    return bool(re.search(r"not a bot|HTTP Error 429|Too Many Requests|rate-limited", message, re.I))
+
+
+def site_name(url):
+    host = (urlsplit(url).hostname or url).removeprefix("www.")
+    return "YouTube" if re.search(r"(^|\.)(youtube\.com|youtu\.be)$", host) else host
+
+
+class _Blocked(DownloadCancelled):
+    """Ends a link at once, because more requests can make a block last longer."""
+
+
 class _Job:
     """Tracks one link and acts as yt-dlp's logger and hook target."""
 
@@ -106,6 +121,8 @@ class _Job:
 
     def error(self, message):
         self.errors.append(clean_error(message))
+        if is_block(message):
+            raise _Blocked(message)
 
     # --- yt-dlp hooks ---
     def item_started(self, info):
@@ -182,16 +199,25 @@ class MediaDownloader:
     def download(self, urls, output_path, mode, quality, callback):
         """Download links one after another. Blocks; call from a worker thread."""
         self._cancel.clear()
+        blocked = set()  # sites to leave alone for the rest of this batch
         for job_id, url in enumerate(urls):
             job = _Job(job_id, url, callback, self._cancel)
             if self._cancel.is_set():
                 job.emit("cancelled")
+                continue
+            site = site_name(url)
+            if site in blocked:
+                job.emit("blocked", site=site)
                 continue
             job.emit("starting")
             try:
                 with yt_dlp.YoutubeDL(self._options(job, output_path, mode, quality)) as ydl:
                     ydl.add_post_processor(_ItemStartPP(job), when="before_dl")
                     ydl.download([url])
+            except _Blocked:
+                blocked.add(site)
+                job.emit("blocked", site=site)
+                continue
             except DownloadCancelled:
                 job.emit("cancelled")
                 continue

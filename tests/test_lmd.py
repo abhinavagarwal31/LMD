@@ -22,10 +22,10 @@ sys.path.insert(0, PROJECT)
 from PySide6.QtWidgets import QApplication
 
 import launch
-from lmd.downloader import MediaDownloader, clean_error, parse_urls
+from lmd.downloader import MediaDownloader, clean_error, is_block, parse_urls, site_name
 from lmd.progress import Progress, Step, time_left
 from lmd.tools import find_tool
-from lmd.ui import AppUI
+from lmd.ui import COOL_DOWNS, AppUI
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -35,7 +35,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    blocking = True
+    refused = 0  # requests turned away
+
     def do_GET(self):
+        if self.path.startswith("/limited"):
+            if Handler.blocking:
+                Handler.refused += 1
+                return self.send_error(429)
+            self.path = "/clip.mp4"
         if self.path != "/slow.mp4":
             return super().do_GET()
         # Trickles ~20 s of data so that a cancel always lands mid-download.
@@ -162,6 +170,18 @@ class DownloaderTests(DownloadCase):
         self.assertIn("Saved 2, failed 1", events[-1]["error"])
         self.assertEqual(len(self.files()), 2)
 
+    def test_block_spares_the_site_but_not_other_links(self):
+        Handler.blocking, Handler.refused = True, 0
+        items = "".join(f"<item><title>{n}</title><link>{base}/limited{n}.mp4</link></item>" for n in range(3))
+        with open(os.path.join(site.name, "blocked.rss"), "w") as f:
+            f.write(f'<?xml version="1.0"?><rss version="2.0"><channel><title>L</title>{items}</channel></rss>')
+        events = []
+        urls = [f"{base}/blocked.rss", f"{base}/limited.mp4", base.replace("127.0.0.1", "localhost") + "/split.mpd"]
+        MediaDownloader().download(urls, self.out, "audio", "mp3", events.append)
+        final = {e["id"]: e["status"] for e in events}
+        self.assertEqual(final, {0: "blocked", 1: "blocked", 2: "finished"})
+        self.assertEqual(Handler.refused, 1)
+
     def test_cancel_stops_current_and_pending(self):
         events, downloader = [], MediaDownloader()
 
@@ -252,6 +272,15 @@ class ParsingTests(unittest.TestCase):
         self.assertEqual(urls, ["https://a.com/x", "https://youtu.be/abc"])
         self.assertEqual(invalid, ["hello world"])
 
+    def test_blocks_are_recognized(self):
+        self.assertTrue(is_block("[youtube] abc: Sign in to confirm you’re not a bot. This helps protect our community."))
+        self.assertTrue(is_block("Unable to download webpage: HTTP Error 429: Too Many Requests"))
+        self.assertFalse(is_block("[youtube] abc: Sign in to confirm your age"))
+        self.assertFalse(is_block("HTTP Error 404: Not Found"))
+        self.assertEqual([site_name(u) for u in ("https://youtu.be/a", "https://music.youtube.com/watch?v=a",
+                                                 "https://www.notyoutube.com/a")],
+                         ["YouTube", "YouTube", "notyoutube.com"])
+
     def test_clean_error(self):
         raw = "\x1b[0;31mERROR:\x1b[0m [youtube] abc: Video unavailable (caused by <HTTPError 404>)"
         self.assertEqual(clean_error(raw), "abc: Video unavailable")
@@ -285,6 +314,42 @@ class UiTests(DownloadCase):
         self.assertTrue(window.btn_download.isEnabled())
         self.assertEqual(window.core._state, "error")
         self.assertEqual(window.batch_progress(), 100)
+
+    def test_block_starts_a_cool_down_that_retries(self):
+        Handler.blocking = True
+        window = self.make_window()
+        window.url_input.setPlainText(f"{base}/split.mpd\n{base}/limited.mp4")
+        window.start_download()
+        self.wait(window)
+        self.assertIn("1 done", window.message.text())
+        self.assertIn("hotspot", window.message.text())
+        self.assertEqual(window.btn_download.text(), "Try now")
+        self.assertEqual(window.url_input.toPlainText(), f"{base}/limited.mp4")
+        for minutes in COOL_DOWNS:  # still blocked each time, so it waits longer and then gives up
+            self.assertAlmostEqual(window.retry_at - time.time(), minutes * 60, delta=5)
+            window.tick()
+            self.assertFalse(window.is_running())
+            window.retry_at = time.time()
+            window.tick()
+            self.wait(window)
+        self.assertIsNone(window.retry_at)
+        self.assertIn("stopped trying", window.message.text())
+
+        window.start_download()  # by hand, so it starts over
+        self.wait(window)
+        self.assertIsNotNone(window.retry_at)
+        window.cancel_download()
+        self.assertIsNone(window.retry_at)
+        self.assertEqual(window.btn_download.text(), "Start download")
+        self.assertIn("limited", window.url_input.toPlainText())
+
+        window.start_download()
+        self.wait(window)
+        Handler.blocking = False
+        window.btn_download.click()  # Try now, after switching networks
+        self.wait(window)
+        self.assertEqual(window.rows[0].detail.text(), "Done")
+        self.assertIsNone(window.retry_at)
 
     def test_bad_input_and_folder_are_explained(self):
         window = self.make_window()

@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFileDialog,
 
 from .downloader import (AUDIO_QUALITIES, VIDEO_QUALITIES, MediaDownloader,
                          find_js_runtimes, normalize_url, parse_urls)
-from .hud import (ACCENT, ERROR, MUTED, SUCCESS, TEXT, Backdrop, Core, Panel,
+from .hud import (ACCENT, ERROR, MUTED, SUCCESS, TEXT, WARNING, Backdrop, Core, Panel,
                   SegmentBar, TypedLabel, mono_font)
 from .tools import find_tool
 
@@ -26,6 +26,9 @@ FFMPEG_INSTALL = {
     "win32": "winget install Gyan.FFmpeg",
     "darwin": "brew install ffmpeg",
 }.get(sys.platform, "sudo apt install ffmpeg")
+
+# Minutes to wait before each automatic retry when a site blocks the connection.
+COOL_DOWNS = (30, 60, 120)
 
 FIELD = "rgba(0, 20, 30, 200)"
 BORDER = "#1D4A5A"
@@ -151,7 +154,7 @@ class DownloadRow(Panel):
 
     def update_from(self, data):
         status = data["status"]
-        self.finished = status in ("finished", "error", "cancelled")
+        self.finished = status in ("finished", "error", "blocked", "cancelled")
         if data.get("title"):
             self.title.set_full_text(data["title"])
         if "percentage" in data:
@@ -181,6 +184,8 @@ class DownloadRow(Panel):
             self._set_detail(text, SUCCESS)
         elif status == "error":
             self._set_detail(f"Failed: {data['error']}", ERROR)
+        elif status == "blocked":
+            self._set_detail(f"Waiting: {data['site']} is blocking this connection", WARNING)
         elif status == "cancelled":
             self._set_detail("Cancelled")
 
@@ -204,6 +209,10 @@ class AppUI(QMainWindow):
         self.rows = []
         self.results = {}  # link -> final status, for the current batch
         self.speed = None  # bytes per second of the current download
+        self.blocked_sites = set()  # sites that refused this batch
+        self.retry_at = None  # when a cool-down ends, or None outside of one
+        self.retries = 0  # automatic retries since the user last pressed Start
+        self.cool_down_note = ""
 
         self.signals = WorkerSignals()
         self.signals.progress.connect(self.on_progress)
@@ -215,7 +224,7 @@ class AppUI(QMainWindow):
         if not self.check_tools():
             self.set_status("error", "OFFLINE", "FFmpeg is missing.")
         self.clock = QTimer(self, interval=1000)
-        self.clock.timeout.connect(self.update_telemetry)
+        self.clock.timeout.connect(self.tick)
         self.clock.start()
         self.update_telemetry()
 
@@ -353,8 +362,20 @@ class AppUI(QMainWindow):
         self.core.set_state(state, caption, progress)
         self.status.type_text(text, ERROR if state == "error" else ACCENT)
 
+    def tick(self):
+        self.update_telemetry()
+        if self.retry_at is None:
+            return
+        if time.time() >= self.retry_at:
+            self.retries += 1
+            self._start()
+        else:
+            self.show_cool_down()
+
     def update_telemetry(self):
         queue = f"{len(self.results)} of {len(self.rows)}" if self.is_running() else "empty"
+        if self.retry_at is not None:
+            queue = f"{list(self.results.values()).count('blocked')} waiting"
         speed = format_speed(self.speed) if self.is_running() and self.speed else "--"
         self.telemetry.setText("\n".join((
             f"TIME   {time.strftime('%H:%M:%S')}",
@@ -417,8 +438,13 @@ class AppUI(QMainWindow):
         return self.worker is not None
 
     def start_download(self):
+        self.retries = 0
+        self._start()
+
+    def _start(self):
         if self.is_running():
             return
+        self.end_cool_down()
         urls, invalid = parse_urls(self.url_input.toPlainText())
         if invalid:
             self.show_message(f"This line is not a link: {invalid[0]}", ERROR)
@@ -445,6 +471,7 @@ class AppUI(QMainWindow):
         for row in self.rows:
             self.rows_layout.addWidget(row)
         self.results = {}
+        self.blocked_sites = set()
         self.speed = None
         self.set_status("active", "ACTIVE", "Acquiring media…")
 
@@ -467,7 +494,36 @@ class AppUI(QMainWindow):
             error = str(e) or type(e).__name__
         self.signals.batch_finished.emit(error)
 
+    def start_cool_down(self, note):
+        """Leave the sites alone for a while, then try the unfinished links again."""
+        self.cool_down_note = note
+        self.retry_at = time.time() + COOL_DOWNS[self.retries] * 60
+        self.btn_download.setText("Try now")
+        self.btn_cancel.setEnabled(True)
+        self.status.type_text("Cooling down. Standing by to retry.", WARNING)
+        self.show_cool_down()
+        self.update_telemetry()
+
+    def show_cool_down(self):
+        left = format_eta(max(self.retry_at - time.time(), 0))
+        self.core.set_state("paused", left)
+        self.show_message(f"{self.cool_down_note} Trying again in {left}, if you keep LMD open. In a hurry? "
+                          "Switch to another network, such as your phone's hotspot, and press Try now.", WARNING)
+
+    def end_cool_down(self):
+        if self.retry_at is None:
+            return
+        self.retry_at = None
+        self.btn_download.setText("Start download")
+        self.btn_cancel.setEnabled(False)
+        self.set_status("idle", "READY", "Standing by.")
+
     def cancel_download(self):
+        if self.retry_at is not None:
+            self.end_cool_down()
+            self.show_message("Stopped waiting. Unfinished links are still in the box.")
+            self.update_telemetry()
+            return
         self.downloader.cancel()
         self.btn_cancel.setEnabled(False)
         self.show_message("Cancelling…")
@@ -480,6 +536,8 @@ class AppUI(QMainWindow):
         self.core.set_state("active", "ACTIVE", self.batch_progress())
         if row.finished:
             self.results[data["url"]] = data["status"]
+        if data["status"] == "blocked":
+            self.blocked_sites.add(data["site"])
 
     @Slot(str)
     def on_batch_finished(self, error):
@@ -500,7 +558,17 @@ class AppUI(QMainWindow):
         counts = {s: list(self.results.values()).count(s) for s in ("finished", "error", "cancelled")}
         parts = [f"{counts[s]} {label}" for s, label in
                  (("finished", "done"), ("error", "failed"), ("cancelled", "cancelled")) if counts[s]]
-        text = ", ".join(parts) + "."
+        text = ", ".join(parts) + "." if parts else ""
+        if self.blocked_sites and not counts["cancelled"]:
+            sites = " and ".join(sorted(self.blocked_sites))
+            note = f"{text} {sites} is blocking this connection for now.".strip()
+            if self.retries < len(COOL_DOWNS):
+                self.start_cool_down(note)
+            else:
+                self.show_message(f"{note} LMD has stopped trying. Switch to another network, or try again "
+                                  "tomorrow. Unfinished links are still in the box.", ERROR)
+                self.set_status("error", "BLOCKED", "Still blocked after several tries.", 100)
+            return
         if counts["error"] or counts["cancelled"]:
             text += " Unfinished links are still in the box; press Start download to retry."
         self.show_message(text, ERROR if counts["error"] else TEXT)
@@ -513,6 +581,11 @@ class AppUI(QMainWindow):
 
     def closeEvent(self, event):
         worker = self.worker
+        if self.retry_at is not None:
+            answer = QMessageBox.question(self, "Quit?", "Some downloads are waiting to be tried again. Quit anyway?")
+            if answer != QMessageBox.Yes:
+                event.ignore()
+                return
         if worker is not None:
             answer = QMessageBox.question(self, "Quit?", "Downloads are still running. Stop them and quit?")
             if answer != QMessageBox.Yes:

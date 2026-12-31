@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QFrame, QLabel, QSizePolicy, QWidget
 ACCENT = "#00E5FF"
 SUCCESS = "#2CF5C4"
 ERROR = "#FF7B8E"
+WARNING = "#FFC857"
 TEXT = "#D6F6FF"
 MUTED = "#7FA9B8"
 
@@ -141,6 +142,7 @@ class Core(QWidget):
         "active": (ACCENT, 70),
         "done": (SUCCESS, 14),
         "error": (ERROR, 14),
+        "paused": (WARNING, 6),
     }
     FRAME_MS = 40
 

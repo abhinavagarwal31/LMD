@@ -44,7 +44,9 @@ Then start it:
 
 The first start sets everything up inside this folder, with the same offer to install Python and FFmpeg. To update, run `git pull`. To get an app icon that starts this copy, run `python3 launch.py --shortcuts` (`python` on Windows).
 
-If downloads that used to work start failing, update yt-dlp:
+If YouTube blocks your connection for a while, LMD waits and tries again by itself: after 30 minutes, then 1 hour, then 2 hours. If it's urgent, switch to another network, such as your phone's hotspot, and press **Try now**.
+
+If downloads that used to work start failing for another reason, update yt-dlp:
 ```bash
 venv/bin/python -m pip install --upgrade "yt-dlp[default,deno]"        # Mac, Linux
 venv\Scripts\python -m pip install --upgrade "yt-dlp[default,deno]"    # Windows
