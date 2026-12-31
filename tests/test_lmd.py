@@ -431,6 +431,7 @@ class UiTests(DownloadCase):
 
     def test_update_button_keeps_links_and_asks_the_launcher(self):
         window = self.make_window()
+        self.assertEqual(window.version.text(), f"v{updates.__version__}")
         self.assertFalse(window.btn_update.isVisible())
         window.on_update_found("9.0")
         self.assertTrue(window.btn_update.isVisible())
