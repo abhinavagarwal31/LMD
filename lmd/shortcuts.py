@@ -11,18 +11,22 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent  # the project folder
 
 
-def create():
+def create(python):
+    """Add the icons. `python` is the one in our virtual environment."""
     if sys.platform == "win32":
         _create_windows()
     elif sys.platform == "darwin":
-        _create_mac()
+        _create_mac(python)
     else:
         _create_linux()
 
 
+# The window has to belong to LMD.app, or the Dock shows it as a second app called
+# Python. So the app contains a copy of Python's small starter program, and becomes it.
 MAC_ID = "local.lmd.launcher"
 MAC_LAUNCHER = r"""#!/bin/bash
 PROJECT=@PROJECT@
+export LMD_APP=@APP@
 alert() {
     osascript -e 'on run argv' -e 'display alert "LMD could not start" message (item 1 of argv)' -e 'end run' "$1" >/dev/null
 }
@@ -36,14 +40,69 @@ if [ ! -f venv/.lmd-installed ] || [ requirements.txt -nt venv/.lmd-installed ];
     exec open -a Terminal LMD.command
 fi
 LOG="$HOME/Library/Logs/LMD.log"
-unset __CFBundleIdentifier
-(./LMD.command </dev/null >"$LOG" 2>&1 || alert "$(tail -n 8 "$LOG")") &
+if ! ./LMD.command --setup-only </dev/null >"$LOG" 2>&1; then
+    alert "$(tail -n 8 "$LOG")"
+    exit 1
+fi
+export LMD_LAUNCHED=1
+[ -z "$1" ] || export LMD_UPDATE_RESULT="$1"
+export __PYVENV_LAUNCHER__="$PROJECT/venv/bin/python"
+exec "$LMD_APP/Contents/MacOS/Python" -m lmd >>"$LOG" 2>&1
 """
 
 
-def _create_mac():
-    """Build a small LMD.app that starts this folder's copy, so Spotlight finds it."""
-    app = Path.home() / "Applications" / "LMD.app"
+def _mac_app():
+    return Path.home() / "Applications" / "LMD.app"
+
+
+def _mac_parts(python):
+    """What LMD.app is made of: (settings, launcher script, Python's starter program)."""
+    settings = plistlib.dumps({
+        "CFBundleName": "LMD",
+        "CFBundleDisplayName": "LMD",
+        "CFBundleIdentifier": MAC_ID,
+        "CFBundleExecutable": "LMD",
+        "CFBundleIconFile": "icon",
+        "CFBundlePackageType": "APPL",
+        "CFBundleShortVersionString": "1.1",
+        "NSHighResolutionCapable": True,
+        "LSArchitecturePriority": ["arm64", "x86_64"],
+    })
+    launcher = (MAC_LAUNCHER.replace("@PROJECT@", shlex.quote(str(ROOT)))
+                .replace("@APP@", shlex.quote(str(_mac_app()))))
+    base = subprocess.run([python, "-c", "import sys; print(sys.base_prefix)"],
+                          capture_output=True, text=True, check=True).stdout.strip()
+    starter = Path(base, "Resources/Python.app/Contents/MacOS/Python")
+    if not starter.exists():
+        starter = Path(python)  # some Pythons have no such program
+    return settings, launcher, starter.resolve()
+
+
+def _fingerprint(file):
+    """Changes when Python is updated, which can remove the files our copy needs."""
+    return f"{file} {file.stat().st_size} {file.stat().st_mtime_ns}"
+
+
+def refresh_mac(python):
+    """Rebuild this folder's LMD.app if LMD or Python changed since it was made."""
+    contents = _mac_app() / "Contents"
+    try:
+        launcher = (contents / "MacOS/LMD").read_text(encoding="utf-8")
+        if f"\nPROJECT={shlex.quote(str(ROOT))}\n" not in launcher:
+            return  # it starts another copy
+        settings, new_launcher, starter = _mac_parts(python)
+        made_from = contents / "Resources/python.txt"
+        current = (launcher == new_launcher and (contents / "Info.plist").read_bytes() == settings
+                   and made_from.exists() and made_from.read_text(encoding="utf-8") == _fingerprint(starter))
+    except FileNotFoundError:
+        return  # there is no app to refresh
+    if not current:
+        _create_mac(python)
+
+
+def _create_mac(python):
+    """Build LMD.app, which starts this folder's copy, so Spotlight finds it."""
+    app = _mac_app()
     if app.exists():
         try:
             ours = plistlib.loads((app / "Contents/Info.plist").read_bytes())["CFBundleIdentifier"] == MAC_ID
@@ -55,6 +114,7 @@ def _create_mac():
     def tool(*command):
         subprocess.run(command, check=True, capture_output=True)
 
+    settings, launcher, starter = _mac_parts(python)
     with tempfile.TemporaryDirectory() as folder:
         new = Path(folder) / "LMD.app"
         contents, iconset = new / "Contents", Path(folder) / "icon.iconset"
@@ -66,20 +126,16 @@ def _create_mac():
                 tool("sips", "-z", pixels, pixels, ROOT / "assets" / "icon.png",
                      "--out", iconset / f"icon_{size}x{size}{suffix}.png")
         tool("iconutil", "-c", "icns", iconset, "-o", contents / "Resources/icon.icns")
-        (contents / "Info.plist").write_bytes(plistlib.dumps({
-            "CFBundleName": "LMD",
-            "CFBundleDisplayName": "LMD",
-            "CFBundleIdentifier": MAC_ID,
-            "CFBundleExecutable": "LMD",
-            "CFBundleIconFile": "icon",
-            "CFBundlePackageType": "APPL",
-            "CFBundleShortVersionString": "1.0",
-            "LSUIElement": True,  # the app it starts has its own Dock icon
-            "LSArchitecturePriority": ["arm64", "x86_64"],
-        }))
-        launcher = contents / "MacOS/LMD"
-        launcher.write_text(MAC_LAUNCHER.replace("@PROJECT@", shlex.quote(str(ROOT))), encoding="utf-8")
-        launcher.chmod(0o755)
+        (contents / "Info.plist").write_bytes(settings)
+        (contents / "Resources/python.txt").write_text(_fingerprint(starter), encoding="utf-8")
+        if starter.parent.name == "MacOS":
+            shutil.copy(starter, contents / "MacOS/Python")
+        else:  # LMD works the same, but its window keeps Python's icon
+            (contents / "MacOS/Python").write_text('#!/bin/bash\nexec "$__PYVENV_LAUNCHER__" "$@"\n')
+            (contents / "MacOS/Python").chmod(0o755)
+        tool("codesign", "--force", "--sign", "-", contents / "MacOS/Python")
+        (contents / "MacOS/LMD").write_text(launcher, encoding="utf-8")
+        (contents / "MacOS/LMD").chmod(0o755)
         tool("codesign", "--force", "--sign", "-", new)
         app.parent.mkdir(exist_ok=True)
         if app.exists():

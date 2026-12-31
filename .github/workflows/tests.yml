@@ -126,6 +126,10 @@ jobs:
           open ~/Applications/LMD.app
           sleep 10
           pgrep -fl -- "-m lmd"
+          open -n ~/Applications/LMD.app  # -n asks for a second copy, which must close by itself
+          sleep 8
+          test "$(pgrep -f -- "-m lmd" | wc -l)" -eq 1
+          lsappinfo info -only bundleid "$(lsappinfo find pid=$(pgrep -f -- "-m lmd"))" | grep local.lmd.launcher
       - name: Open from the menu entry (Linux)
         if: runner.os == 'Linux'
         env:

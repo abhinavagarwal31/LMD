@@ -264,9 +264,16 @@ def main():
     if sys.version_info < (3, 11):
         sys.exit("ERROR: Python 3.11 or newer is required.")
     os.chdir(ROOT)
+    if "--update-app" in sys.argv[1:]:
+        return update_mac_app(int(sys.argv[-1]))
     set_up(assume_yes="--yes" in sys.argv[1:])
     if "--shortcuts" in sys.argv[1:]:
-        shortcuts.create()
+        shortcuts.create(PYTHON)
+    elif sys.platform == "darwin":
+        try:
+            shortcuts.refresh_mac(PYTHON)
+        except (OSError, subprocess.SubprocessError) as error:  # no reason not to start
+            print(f"Could not refresh LMD.app: {error}", flush=True)
     if "--setup-only" in sys.argv[1:]:
         return 0
     os.environ["LMD_LAUNCHED"] = "1"  # tells the app that it can offer updates
@@ -274,14 +281,29 @@ def main():
     return update_and_restart() if code == updates.UPDATE_CODE else code
 
 
-def update_and_restart():
-    """Install the newest version while the app is closed, then start it."""
+def install_update():
+    """Install the newest version while the app is closed. Returns "ok" or what went wrong."""
     try:
         updates.install()
-        os.environ["LMD_UPDATE_RESULT"] = "ok"
+        return "ok"
     except Exception as error:
         print(f"Could not update: {error}", flush=True)
-        os.environ["LMD_UPDATE_RESULT"] = str(error) or type(error).__name__
+        return str(error) or type(error).__name__
+
+
+def update_mac_app(process):
+    """Update once LMD.app, running as `process`, has closed. Then open it again."""
+    for _ in range(100):
+        try:
+            os.kill(process, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.1)
+    return run("open", os.environ["LMD_APP"], "--args", install_update())
+
+
+def update_and_restart():
+    os.environ["LMD_UPDATE_RESULT"] = install_update()
     # A new process, because this one still runs the old code.
     code = run(sys.executable, ROOT / "launch.py", *(["--background"] if BACKGROUND else []))
     return 0 if BACKGROUND else code  # in the background, it has already shown its own error
