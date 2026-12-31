@@ -18,7 +18,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from lmd import shortcuts
+from lmd import shortcuts, updates
 from lmd.progress import Progress, Step
 from lmd.tools import find_tool
 
@@ -267,7 +267,22 @@ def main():
         shortcuts.create()
     if "--setup-only" in sys.argv[1:]:
         return 0
-    return run(PYTHON, "-m", "lmd")
+    os.environ["LMD_LAUNCHED"] = "1"  # tells the app that it can offer updates
+    code = run(PYTHON, "-m", "lmd")
+    return update_and_restart() if code == updates.UPDATE_CODE else code
+
+
+def update_and_restart():
+    """Install the newest version while the app is closed, then start it."""
+    try:
+        updates.install()
+        os.environ["LMD_UPDATE_RESULT"] = "ok"
+    except Exception as error:
+        print(f"Could not update: {error}", flush=True)
+        os.environ["LMD_UPDATE_RESULT"] = str(error) or type(error).__name__
+    # A new process, because this one still runs the old code.
+    code = run(sys.executable, ROOT / "launch.py", *(["--background"] if BACKGROUND else []))
+    return 0 if BACKGROUND else code  # in the background, it has already shown its own error
 
 
 def run_in_background():

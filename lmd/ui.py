@@ -6,7 +6,7 @@ import time
 
 from PySide6.QtCore import QObject, QSettings, QStandardPaths, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFileDialog,
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QFileDialog,
                                QHBoxLayout, QLabel, QLineEdit, QMainWindow,
                                QMessageBox, QPlainTextEdit, QPushButton,
                                QRadioButton, QScrollArea, QSizePolicy,
@@ -17,6 +17,7 @@ from .downloader import (AUDIO_QUALITIES, VIDEO_QUALITIES, MediaDownloader,
 from .hud import (ACCENT, ERROR, MUTED, SUCCESS, TEXT, WARNING, Backdrop, Core, Panel,
                   SegmentBar, TypedLabel, mono_font)
 from .tools import find_tool
+from . import __version__, updates
 
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # the project folder
 DEFAULT_FOLDER = os.path.normpath(os.path.join(
@@ -193,6 +194,7 @@ class DownloadRow(Panel):
 class WorkerSignals(QObject):
     """Carries events from the worker thread to the UI thread."""
     progress = Signal(dict)
+    update_found = Signal(str)  # its version
     batch_finished = Signal(str)  # error message, or "" when the batch ran normally
 
 
@@ -218,15 +220,20 @@ class AppUI(QMainWindow):
         self.signals.progress.connect(self.on_progress)
         self.signals.batch_finished.connect(self.on_batch_finished)
 
+        self.signals.update_found.connect(self.on_update_found)
+
         self.init_ui()
         self.load_settings()
         self.status.type_text(greeting())
+        self.show_update_result(os.environ.pop("LMD_UPDATE_RESULT", None))
         if not self.check_tools():
             self.set_status("error", "OFFLINE", "FFmpeg is missing.")
         self.clock = QTimer(self, interval=1000)
         self.clock.timeout.connect(self.tick)
         self.clock.start()
         self.update_telemetry()
+        if updates.can_update():
+            threading.Thread(target=self._look_for_update, daemon=True).start()
 
     # --- Layout ---
     def init_ui(self):
@@ -331,7 +338,15 @@ class AppUI(QMainWindow):
         self.telemetry.setFont(mono_font(11))
         self.telemetry.setMinimumWidth(self.telemetry.fontMetrics().horizontalAdvance("SPEED  1023.9 MB/s"))
         panel_layout.addWidget(self.telemetry)
-        header.addWidget(panel, 0, Qt.AlignVCenter)
+        self.btn_update = QPushButton()
+        self.btn_update.setVisible(False)  # until there is one
+        self.btn_update.clicked.connect(self.update_app)
+        side = QVBoxLayout()
+        side.addStretch()
+        side.addWidget(panel)
+        side.addWidget(self.btn_update)
+        side.addStretch()
+        header.addLayout(side)
         return header
 
     @staticmethod
@@ -390,6 +405,8 @@ class AppUI(QMainWindow):
     # --- Settings ---
     def load_settings(self):
         self.folder_input.setText(self.settings.value("folder", ""))
+        self.url_input.setPlainText(self.settings.value("links", ""))  # set only by an update
+        self.settings.remove("links")
         if self.settings.value("mode") == "video":
             self.radio_video.setChecked(True)
         for name, combo in (("audio_quality", self.audio_quality), ("video_quality", self.video_quality)):
@@ -403,6 +420,37 @@ class AppUI(QMainWindow):
         self.settings.setValue("audio_quality", self.audio_quality.currentData())
         self.settings.setValue("video_quality", self.video_quality.currentData())
         self.settings.sync()
+
+    # --- Updates ---
+    def _look_for_update(self):
+        """Runs in its own thread. Being offline is no reason to bother anyone."""
+        try:
+            version = updates.new_version()
+            if version:
+                self.signals.update_found.emit(version)
+        except Exception as e:
+            print(f"Could not look for updates: {e}", file=sys.stderr)
+
+    @Slot(str)
+    def on_update_found(self, version):
+        self.btn_update.setText(f"Update to {version}")
+        self.btn_update.setToolTip("Installs the new version and reopens LMD")
+        self.btn_update.setVisible(True)
+
+    def update_app(self):
+        if self.is_running() or self.retry_at is not None:
+            self.show_message("Finish or cancel your downloads first, then update.")
+            return
+        self.save_settings()
+        self.settings.setValue("links", self.url_input.toPlainText())
+        self.settings.sync()
+        QApplication.exit(updates.UPDATE_CODE)  # launch.py takes over from here
+
+    def show_update_result(self, result):
+        if result == "ok":
+            self.show_message(f"LMD is now version {__version__}.", SUCCESS)
+        elif result:
+            self.show_message(f"The update didn't work, so LMD is unchanged. Reason: {result}", ERROR)
 
     def mode(self):
         return "audio" if self.radio_audio.isChecked() else "video"

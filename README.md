@@ -30,7 +30,7 @@ Then open LMD like any other app:
 - **Mac**: press Command-Space and type LMD. This needs [Homebrew](https://brew.sh) if Python or FFmpeg are missing.
 - **Linux**: your applications menu. Automatic installation works on Debian 12+ and Ubuntu 24.04+.
 
-To update LMD, paste the same line again. Your settings are kept. Once a week LMD also checks for a newer yt-dlp when it starts, because sites change often and old versions stop working.
+When there is a new version, LMD shows an **Update** button at the top right. It installs the update and reopens LMD, and your settings are kept. Pasting the same line again also works. Once a week LMD also checks for a newer yt-dlp when it starts, because sites change often and old versions stop working.
 
 ## For developers
 ```bash
@@ -42,7 +42,7 @@ Then start it:
 - **Windows**: `.\LMD.bat`
 - **Mac or Linux**: `./LMD.command`
 
-The first start sets everything up inside this folder, with the same offer to install Python and FFmpeg. To update, run `git pull`. To get an app icon that starts this copy, run `python3 launch.py --shortcuts` (`python` on Windows).
+The first start sets everything up inside this folder, with the same offer to install Python and FFmpeg. To update, run `git pull`. Installed copies offer an update once `__version__` in `lmd/__init__.py` is higher on `main`, so raise it for each release. To get an app icon that starts this copy, run `python3 launch.py --shortcuts` (`python` on Windows).
 
 If YouTube blocks your connection for a while, LMD waits and tries again by itself: after 30 minutes, then 1 hour, then 2 hours. If it's urgent, switch to another network, such as your phone's hotspot, and press **Try now**.
 

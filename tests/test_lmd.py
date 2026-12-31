@@ -8,12 +8,16 @@ import functools
 import http.server
 import json
 import os
+import io
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 PROJECT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -22,6 +26,7 @@ sys.path.insert(0, PROJECT)
 from PySide6.QtWidgets import QApplication
 
 import launch
+from lmd import updates
 from lmd.downloader import MediaDownloader, clean_error, is_block, parse_urls, site_name
 from lmd.progress import Progress, Step, time_left
 from lmd.tools import find_tool
@@ -266,6 +271,66 @@ class StartupTests(unittest.TestCase):
             process.communicate()
 
 
+class UpdateTests(unittest.TestCase):
+    GOOD = {"launch.py": "new = 1", "requirements.txt": "same", "lmd/__init__.py": "", "lmd/__main__.py": "",
+            "LMD.command": "#!/bin/bash"}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "it's LMD"
+        (self.root / "lmd").mkdir(parents=True)
+        for name, text in (("launch.py", "old = 1"), ("requirements.txt", "same"), ("settings.ini", "mine"),
+                           ("lmd/dropped.py", "")):
+            (self.root / name).write_text(text)
+
+    def install(self, files):
+        path = os.path.join(site.name, "update.tar.gz")
+        with tarfile.open(path, "w:gz") as archive:
+            for name, text in files.items():
+                member = tarfile.TarInfo(f"LMD-main/{name}")
+                member.size, member.mode = len(text), 0o755 if name.endswith(".command") else 0o644
+                archive.addfile(member, io.BytesIO(text.encode()))
+        with mock.patch.object(updates, "ARCHIVE_URL", f"{base}/update.tar.gz"):
+            updates.install(self.root)
+
+    def contents(self):
+        return {str(p.relative_to(self.root).as_posix()): p.read_text() for p in self.root.rglob("*") if p.is_file()}
+
+    def test_update_replaces_the_program_but_keeps_settings(self):
+        untouched = (self.root / "requirements.txt").stat().st_mtime_ns
+        self.install(self.GOOD)
+        self.assertEqual(self.contents(), {**self.GOOD, "settings.ini": "mine"})
+        self.assertEqual((self.root / "requirements.txt").stat().st_mtime_ns, untouched)
+        if os.name != "nt":
+            self.assertTrue(os.access(self.root / "LMD.command", os.X_OK))
+
+    def test_failed_update_changes_nothing(self):
+        before = self.contents()
+        for files in ({**self.GOOD, "launch.py": "not python ("}, {"launch.py": ""}, {**self.GOOD, "../evil.py": ""}):
+            with self.assertRaises((SyntaxError, ValueError)):
+                self.install(files)
+            self.assertEqual(self.contents(), before)
+        real, calls = os.replace, []
+
+        def fail_late(source, target):  # as if the disk filled up halfway
+            calls.append(source)
+            if len(calls) == 4:
+                raise OSError("No space left")
+            real(source, target)
+
+        with mock.patch.object(updates.os, "replace", fail_late), self.assertRaises(OSError):
+            self.install(self.GOOD)
+        self.assertEqual(self.contents(), before)
+
+    def test_only_newer_versions_are_offered(self):
+        for latest, offered in (("1.10", "1.10"), ("1.9", None), ("1.8.5", None)):
+            with open(os.path.join(site.name, "version.py"), "w") as f:
+                f.write(f'"""LMD."""\n__version__ = "{latest}"\n')
+            with mock.patch.multiple(updates, VERSION_URL=f"{base}/version.py", __version__="1.9"):
+                self.assertEqual(updates.new_version(), offered)
+
+
 class ParsingTests(unittest.TestCase):
     def test_parse_urls(self):
         urls, invalid = parse_urls(" https://a.com/x \n\nyoutu.be/abc\nhttps://a.com/x\nhello world\n")
@@ -363,6 +428,26 @@ class UiTests(DownloadCase):
         window.start_download()
         self.assertIn("Can't use that folder", window.message.text())
         self.assertFalse(window.is_running())
+
+    def test_update_button_keeps_links_and_asks_the_launcher(self):
+        window = self.make_window()
+        self.assertFalse(window.btn_update.isVisible())
+        window.on_update_found("9.0")
+        self.assertTrue(window.btn_update.isVisible())
+        window.url_input.setPlainText("https://a.com/x\nhttps://a.com/y")
+        with mock.patch("lmd.ui.QApplication.exit") as leave:
+            window.retry_at = time.time() + 60
+            window.btn_update.click()
+            leave.assert_not_called()  # downloads are still waiting
+            window.retry_at = None
+            window.btn_update.click()
+            leave.assert_called_once_with(updates.UPDATE_CODE)
+        with mock.patch.dict(os.environ, LMD_UPDATE_RESULT="ok"):
+            again = AppUI(self.settings)
+            self.addCleanup(again.deleteLater)
+        self.assertEqual(again.url_input.toPlainText(), "https://a.com/x\nhttps://a.com/y")
+        self.assertIn("now version", again.message.text())
+        self.assertNotIn("links", AppUI(self.settings).settings.allKeys())
 
     def test_settings_are_remembered(self):
         window = self.make_window()
