@@ -142,6 +142,8 @@ def set_up(assume_yes):
     """Install whatever is missing, behind a single progress bar."""
     new_venv = not venv_works()
     new_packages = new_venv or read(INSTALLED) != read(REQUIREMENTS)
+    if not new_packages:
+        INSTALLED.touch()  # an update makes requirements.txt newer, which the Mac app takes for missing setup
     ffmpeg_commands = choose_ffmpeg_install(assume_yes)  # asks first, so the rest can run alone
     if not (new_packages or ffmpeg_commands):
         update_downloader()
